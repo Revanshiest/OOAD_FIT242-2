@@ -9,4 +9,7 @@
 
 # Server architecture
 
-Карта модулей высоконагруженного игрового сервера: docs/server-architecture.md
+- [Отчёт о доработке сервера](docs/serverarch-work-report.md)
+- [Запуск сервера и проверка по конспекту](docs/serverarch-verification.md)
+- [Паттерны проектирования и их расположение в коде](docs/design-patterns.md)
+- [Карта серверных модулей](docs/server-architecture.md)
