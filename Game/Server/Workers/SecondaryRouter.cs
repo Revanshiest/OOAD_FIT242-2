@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 namespace GameServer.Workers;
 
 using GameServer.Games;
@@ -39,6 +37,10 @@ public sealed class SecondaryRouter : ISecondaryRouter
 
     public IReadOnlyCollection<IGameRecipient> Recipients => _recipientsById.Values;
 
+    public IEnumerable<Game> LocalGames => _recipientsById.Values.OfType<LocalGameRecipient>().Select(recipient => recipient.Game);
+
+    public bool CanRegisterGame => _scheduler.RegisteredGameCount < _settings.MaxActiveGames;
+
     public IGameRecipient? FindRecipient(string gameId)
     {
         return _recipientsById.GetValueOrDefault(gameId);
@@ -48,6 +50,13 @@ public sealed class SecondaryRouter : ISecondaryRouter
     {
         ArgumentNullException.ThrowIfNull(recipient);
         _recipientsById[gameId] = recipient;
+    }
+
+    public void RegisterGame(Game game)
+    {
+        ArgumentNullException.ThrowIfNull(game);
+        RegisterRecipient(game.GameId,
+            new LocalGameRecipient(game, _commandDeserializer, _scheduler, _settings.MaxQueueLengthPerGame, EvictSpammer));
     }
 
     public void RemoveRecipient(string gameId)
@@ -78,42 +87,27 @@ public sealed class SecondaryRouter : ISecondaryRouter
 
     private bool DispatchToRecipient(InboundMessage message, IReadOnlyDictionary<string, int> migratingTargetByGameId)
     {
-        var recipient = _recipientsById.GetValueOrDefault(message.GameId);
-        var proxy = recipient as GameProxy;
+        if (migratingTargetByGameId.TryGetValue(message.GameId, out var targetThreadId)
+            && _scheduler.FindGame(message.GameId) is { CommandQueue.IsSealedByTickMarker: true }
+            && message.CommandName != ServerCommandNames.Resume)
+        {
+            return WriteOrOverflow(message, targetThreadId);
+        }
 
-        return proxy != null
-            ? proxy.Forward(message)
-            : RouteToTargetGame(message, recipient, migratingTargetByGameId);
+        var recipient = FindRecipient(message.GameId);
+        if (recipient is null && message.CommandName != ServerCommandNames.Resume && CreateGameWithinLimit(message.GameId) is not null)
+        {
+            recipient = FindRecipient(message.GameId);
+        }
+
+        return recipient?.TryDeliver(message) == true;
     }
 
-    private bool RouteToTargetGame(InboundMessage message, IGameRecipient? recipient, IReadOnlyDictionary<string, int> migratingTargetByGameId)
+    private void EvictSpammer(string gameId)
     {
-        var targetGame = recipient as Game ?? CreateGameWithinLimit(message.GameId);
-
-        var isSpammer = targetGame != null && targetGame.CommandQueue.Count >= _settings.MaxQueueLengthPerGame;
-        var isSealed = targetGame != null && !isSpammer && targetGame.CommandQueue.IsSealedByTickMarker;
-        var isNormal = targetGame != null && !isSpammer && !isSealed;
-
-        return targetGame != null && (
-            (isSpammer && EvictSpammer(targetGame)) ||
-            (isSealed && ForwardSealedMessage(message, migratingTargetByGameId)) ||
-            (isNormal && DeserializeAndEnqueue(message, targetGame))
-        );
-    }
-
-    private bool EvictSpammer(Game targetGame)
-    {
-        _scheduler.Unregister(targetGame.GameId, GameTerminationReason.FloodQueueOverflow);
-        _recipientsById.Remove(targetGame.GameId);
-        _evictedSpammersUntil[targetGame.GameId] = DateTimeOffset.UtcNow.Add(EvictionDuration);
-        return false;
-    }
-
-    private bool ForwardSealedMessage(InboundMessage message, IReadOnlyDictionary<string, int> migratingTargetByGameId)
-    {
-        var hasTarget = migratingTargetByGameId.TryGetValue(message.GameId, out var targetThreadId);
-        _ = hasTarget && WriteOrOverflow(message, targetThreadId);
-        return hasTarget;
+        _scheduler.Unregister(gameId, GameTerminationReason.FloodQueueOverflow);
+        _recipientsById.Remove(gameId);
+        _evictedSpammersUntil[gameId] = DateTimeOffset.UtcNow.Add(EvictionDuration);
     }
 
     private bool WriteOrOverflow(InboundMessage message, int targetThreadId)
@@ -130,25 +124,9 @@ public sealed class SecondaryRouter : ISecondaryRouter
         return true;
     }
 
-    private bool DeserializeAndEnqueue(InboundMessage message, Game targetGame)
-    {
-        try
-        {
-            var command = _commandDeserializer.Deserialize(message, targetGame);
-            targetGame.CommandQueue.Enqueue(command);
-        }
-        catch (Exception exception) when (exception is ArgumentException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
-        {
-            return false;
-        }
-
-        _scheduler.NotifyCommandsQueued(targetGame);
-        return true;
-    }
-
     public Game? CreateGameWithinLimit(string gameId)
     {
-        return _scheduler.RegisteredGameCount < _settings.MaxActiveGames
+        return CanRegisterGame
             ? CreateAndRegisterGame(gameId)
             : null;
     }
@@ -157,7 +135,7 @@ public sealed class SecondaryRouter : ISecondaryRouter
     {
         var createdGame = _gameFactory.Create(gameId);
         _scheduler.Register(createdGame);
-        _recipientsById[gameId] = createdGame;
+        RegisterGame(createdGame);
         return createdGame;
     }
 }

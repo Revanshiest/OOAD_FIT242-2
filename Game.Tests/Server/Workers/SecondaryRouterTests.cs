@@ -40,7 +40,8 @@ public class SecondaryRouterTests
 
         var recipient = secondaryRouter.FindRecipient("game-sec");
         Assert.NotNull(recipient);
-        Assert.IsType<GameServer.Games.Game>(recipient);
+        Assert.Equal("game-sec", recipient.GameId);
+        Assert.Same(scheduler.FindGame("game-sec"), Assert.Single(secondaryRouter.LocalGames));
         Assert.Single(secondaryRouter.Recipients);
 
         secondaryRouter.RemoveRecipient("game-sec");
@@ -76,14 +77,15 @@ public class SecondaryRouterTests
             settings,
             supportServices);
 
-        router.RouteMessage(new InboundMessage(0, "spammer-1", "token", ServerCommandNames.Resume, "{}"), false, new Dictionary<string, int>());
-        router.RouteMessage(new InboundMessage(0, "spammer-1", "token", ServerCommandNames.Resume, "{}"), false, new Dictionary<string, int>());
+        var move = new InboundMessage(0, "spammer-1", "token", ServerCommandNames.Move, """{"itemId":"ship1"}""");
+        router.RouteMessage(move, false, new Dictionary<string, int>());
+        router.RouteMessage(move, false, new Dictionary<string, int>());
 
-        var accepted3 = router.RouteMessage(new InboundMessage(0, "spammer-1", "token", ServerCommandNames.Resume, "{}"), false, new Dictionary<string, int>());
+        var accepted3 = router.RouteMessage(move, false, new Dictionary<string, int>());
         Assert.False(accepted3);
         Assert.Null(router.FindRecipient("spammer-1"));
 
-        var acceptedNext = router.RouteMessage(new InboundMessage(0, "spammer-1", "token", ServerCommandNames.Resume, "{}"), false, new Dictionary<string, int>());
+        var acceptedNext = router.RouteMessage(move, false, new Dictionary<string, int>());
         Assert.False(acceptedNext);
         Assert.Null(router.FindRecipient("spammer-1"));
         Assert.Equal(0, scheduler.RegisteredGameCount);

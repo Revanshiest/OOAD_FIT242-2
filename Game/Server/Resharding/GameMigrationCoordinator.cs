@@ -36,6 +36,21 @@ public sealed class GameMigrationCoordinator : IGameMigrationCoordinator
     public void BeginThreadMigration(GameMigrationRequest migrationRequest)
     {
         ArgumentNullException.ThrowIfNull(migrationRequest);
+        ArgumentException.ThrowIfNullOrWhiteSpace(migrationRequest.GameId);
+        ArgumentOutOfRangeException.ThrowIfNegative(migrationRequest.SourceThreadId);
+        ArgumentOutOfRangeException.ThrowIfNegative(migrationRequest.TargetThreadId);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(migrationRequest.TargetThreadId, _reshardingTable.ThreadCount);
+        if (migrationRequest.SourceThreadId == migrationRequest.TargetThreadId)
+        {
+            throw new ArgumentException("Source and destination workers must differ.", nameof(migrationRequest));
+        }
+
+        var sourceThreadId = _reshardingTable.GetOrAddRoute(migrationRequest.GameId, migrationRequest.SourceThreadId);
+        if (sourceThreadId != migrationRequest.SourceThreadId)
+        {
+            throw new InvalidOperationException($"Worker '{migrationRequest.SourceThreadId}' does not own game '{migrationRequest.GameId}'.");
+        }
+
         var migrateOutArguments = JsonSerializer.Serialize(new
         {
             gameId = migrationRequest.GameId,
@@ -47,18 +62,14 @@ public sealed class GameMigrationCoordinator : IGameMigrationCoordinator
             migrationRequest.GameId,
             "system",
             ServerCommandNames.MigrateOut,
-            migrateOutArguments);
+            migrateOutArguments)
+        {
+            LocalTransfer = new LocalGameTransfer(migrationRequest, _reshardingTable)
+        };
 
         _ = _messagePoster.TryPost(migrationRequest.SourceThreadId, migrateOutMessage)
             ? 0
             : throw new InvalidOperationException($"Source worker '{migrationRequest.SourceThreadId}' rejected the migration request.");
-
-        _reshardingTable.SetRoute(migrationRequest.GameId, migrationRequest.TargetThreadId);
     }
 
-    public void CompleteThreadMigration(string gameId, int targetThreadId)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(gameId);
-        _reshardingTable.SetRoute(gameId, targetThreadId);
-    }
 }

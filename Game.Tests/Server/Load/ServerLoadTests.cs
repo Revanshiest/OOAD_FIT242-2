@@ -50,7 +50,8 @@ public class ServerLoadTests
 
         ReportMetrics("two-workers-shared-router", loadRunResult);
         Assert.Equal(loadRunResult.SentMessages, loadRunResult.ProcessedMessages);
-        Assert.True(workerPool.CollectStatistics().All(statistics => statistics.GameCount > 0));
+        Assert.Equal(2, loadRunResult.GameCountsByWorker.Count);
+        Assert.All(loadRunResult.GameCountsByWorker, count => Assert.Equal(ServerLoadTestHarness.GameCount / 2, count));
     }
 
     [Fact]

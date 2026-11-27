@@ -55,6 +55,8 @@ public sealed class GameProxy : IGameRecipient
         return true;
     }
 
+    bool IGameRecipient.TryDeliver(InboundMessage message) => Forward(message);
+
     private bool Overflow(InboundMessage message)
     {
         _overflowSink.Overflow(message, _targetWriter);

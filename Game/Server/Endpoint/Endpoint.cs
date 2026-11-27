@@ -76,6 +76,7 @@ public sealed class Endpoint : IEndpoint
     private readonly IGameRateLimiter _gameRateLimiter;
     private readonly TimeProvider _timeProvider;
     private readonly Dictionary<bool, Func<string, EndpointResponse>> _acceptanceRoutes;
+    private readonly ReaderWriterLockSlim _dispatchGate = new();
     private volatile bool _isSealed;
 
     public static EndpointResponse GetAcceptedResponse(int threadId)
@@ -118,12 +119,25 @@ public sealed class Endpoint : IEndpoint
 
     public void SealAcceptance()
     {
-        _isSealed = true;
+        SetAcceptanceSealed(true);
     }
 
     public void ResumeAcceptance()
     {
-        _isSealed = false;
+        SetAcceptanceSealed(false);
+    }
+
+    private void SetAcceptanceSealed(bool isSealed)
+    {
+        _dispatchGate.EnterWriteLock();
+        try
+        {
+            _isSealed = isSealed;
+        }
+        finally
+        {
+            _dispatchGate.ExitWriteLock();
+        }
     }
 
     public EndpointResponse Accept(string requestPayload)
@@ -164,8 +178,14 @@ public sealed class Endpoint : IEndpoint
 
     private EndpointResponse DispatchToWorker(InboundMessage inboundMessage)
     {
+        _dispatchGate.EnterReadLock();
         try
         {
+            if (_isSealed)
+            {
+                return StoppingResponse;
+            }
+
             var routeTarget = _router.ResolveTarget(inboundMessage.RoutingKey, inboundMessage.GameId);
             var isWritten = routeTarget.Writer.TryWrite(inboundMessage);
             return WorkerDispatchOutcomes[isWritten](routeTarget.ThreadId);
@@ -173,6 +193,10 @@ public sealed class Endpoint : IEndpoint
         catch (NoWorkersAvailableException)
         {
             return Rejected(EndpointRejectionReason.ServerUnavailable);
+        }
+        finally
+        {
+            _dispatchGate.ExitReadLock();
         }
     }
 

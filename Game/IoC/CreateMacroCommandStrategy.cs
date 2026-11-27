@@ -1,20 +1,24 @@
 namespace Game.IoC;
 
+using Game.Commands;
+
 public sealed class CreateMacroCommandStrategy
 {
-    private readonly string commandSpecification;
+    private static readonly MacroCommandFactory<object[]> StepFactory = new(
+        (name, arguments) => Ioc.Resolve<ICommand>(name, arguments));
+    private readonly string _commandSpecification;
 
     public CreateMacroCommandStrategy(string commandSpecification)
     {
         ArgumentNullException.ThrowIfNull(commandSpecification);
 
-        this.commandSpecification = commandSpecification;
+        _commandSpecification = commandSpecification;
     }
 
     public ICommand Resolve(object[] arguments)
     {
-        var commandNames = Ioc.Resolve<string[]>(commandSpecification);
-        var commands = commandNames.Select(name => Ioc.Resolve<ICommand>(name, arguments)).ToArray();
+        var commandNames = Ioc.Resolve<string[]>(_commandSpecification);
+        var commands = StepFactory.ResolveSteps(commandNames, arguments);
 
         return Ioc.Resolve<ICommand>("Commands.Macro", new object[] { commands });
     }

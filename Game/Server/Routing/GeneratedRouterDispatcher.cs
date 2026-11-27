@@ -9,6 +9,11 @@ public sealed class GeneratedRouterDispatcher
 {
     private volatile DispatchState _state;
 
+    internal GeneratedRouterDispatcher()
+    {
+        _state = EmptyState();
+    }
+
     public GeneratedRouterDispatcher(IReadOnlyList<INonBlockingMessageWriter<InboundMessage>> targetWriters)
     {
         ArgumentNullException.ThrowIfNull(targetWriters);
@@ -32,6 +37,13 @@ public sealed class GeneratedRouterDispatcher
         return _state.CompiledRouteDispatch(routingKey, overrideThreadId);
     }
 
+    internal RouteTarget DispatchGame(int routingKey, string gameId, int overrideThreadId)
+    {
+        var state = _state;
+        return state.TargetsById.GetValueOrDefault(overrideThreadId)
+            ?? (string.IsNullOrWhiteSpace(gameId) ? state.CompiledDispatch(routingKey) : RendezvousWorkerPlacement.Select(gameId, state.Targets));
+    }
+
     public void UpdateWriters(IReadOnlyList<INonBlockingMessageWriter<InboundMessage>> targetWriters)
     {
         ArgumentNullException.ThrowIfNull(targetWriters);
@@ -49,13 +61,15 @@ public sealed class GeneratedRouterDispatcher
         var targetArray = targets.ToArray();
         if (targetArray.Length == 0)
         {
-            _state = new DispatchState(targetArray, _ => throw new NoWorkersAvailableException(),
-                (_, _) => throw new NoWorkersAvailableException());
+            _state = EmptyState();
             return;
         }
 
         _state = CreateDispatchState(targetArray);
     }
+
+    private static DispatchState EmptyState() => new([], new Dictionary<int, RouteTarget>(), _ => throw new NoWorkersAvailableException(),
+        (_, _) => throw new NoWorkersAvailableException());
 
     private static DispatchState CreateDispatchState(IReadOnlyList<INonBlockingMessageWriter<InboundMessage>> targetWriters)
     {
@@ -68,8 +82,9 @@ public sealed class GeneratedRouterDispatcher
     {
 
         var compiledDispatch = CompileDispatchDelegate(targets);
-        var compiledRouteDispatch = CompileRouteDispatchDelegate(targets);
-        return new DispatchState(targets, compiledDispatch, compiledRouteDispatch);
+        var targetsById = targets.ToDictionary(target => target.ThreadId);
+        var compiledRouteDispatch = CompileRouteDispatchDelegate(targets, targetsById);
+        return new DispatchState(targets, targetsById, compiledDispatch, compiledRouteDispatch);
     }
 
     private static Func<int, RouteTarget> CompileDispatchDelegate(
@@ -90,10 +105,10 @@ public sealed class GeneratedRouterDispatcher
     }
 
     private static Func<int, int, RouteTarget> CompileRouteDispatchDelegate(
-        RouteTarget[] targetTable)
+        RouteTarget[] targetTable,
+        Dictionary<int, RouteTarget> targetsById)
     {
         var targetTableExpression = Expression.Constant(targetTable, typeof(RouteTarget[]));
-        var targetsById = targetTable.ToDictionary(target => target.ThreadId);
         var targetsByIdExpression = Expression.Constant(targetsById);
         var routingKeyExpression = Expression.Parameter(typeof(int), "routingKey");
         var overrideThreadIdExpression = Expression.Parameter(typeof(int), "overrideThreadId");
@@ -125,6 +140,7 @@ public sealed class GeneratedRouterDispatcher
 
     private sealed record DispatchState(
         RouteTarget[] Targets,
+        IReadOnlyDictionary<int, RouteTarget> TargetsById,
         Func<int, RouteTarget> CompiledDispatch,
         Func<int, int, RouteTarget> CompiledRouteDispatch);
 }

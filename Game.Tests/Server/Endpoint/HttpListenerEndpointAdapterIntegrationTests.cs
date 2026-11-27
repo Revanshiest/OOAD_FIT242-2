@@ -12,6 +12,21 @@ namespace Game.Tests.Server.Endpoints;
 public class HttpListenerEndpointAdapterIntegrationTests
 {
     [Fact]
+    public async Task PostRequest_RejectsOversizedBodyBeforeDispatch()
+    {
+        var port = TestPortAllocator.GetFreePort();
+        var queue = new BoundedMessageQueue<InboundMessage>(16);
+        using var adapter = CreateEndpointAdapter([queue], port);
+        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}/") };
+        using var body = new ByteArrayContent(new byte[InboundMessageParser.MaxPayloadLengthBytes + 1]);
+
+        using var response = await client.PostAsync(string.Empty, body);
+
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        Assert.Equal(0, queue.PendingCount);
+    }
+
+    [Fact]
     public async Task PostRequest_AcceptsMessage_AndRespondsWithActualRoutingKey()
     {
         var allocatedPort = TestPortAllocator.GetFreePort();

@@ -1,10 +1,10 @@
 namespace GameServer.Scaling;
 
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using GameServer.Games;
 using GameServer.Messaging;
 using GameServer.Resharding;
-using GameServer.Routing;
 using GameServer.Workers;
 
 public sealed record WorkerStatistics(
@@ -16,10 +16,11 @@ public sealed record WorkerStatistics(
 public sealed class WorkerPool : IWorkerPool
 {
     public const int DefaultInputQueueCapacity = 65536;
+    private static readonly TimeSpan StopJoinTimeout = TimeSpan.FromSeconds(1);
 
     private readonly ConcurrentDictionary<int, WorkerCell> _cellsByThreadId = new();
-    private readonly List<PrimaryRouter> _attachedRouters = new();
-    private readonly object _routerLock = new();
+    private readonly List<IWorkerTopologyObserver> _topologyObservers = new();
+    private readonly object _topologyLock = new();
     private readonly GameWorkerSettings _settings;
     private readonly TimeProvider _timeProvider;
     private readonly IGameTerminationObserver _terminationObserver;
@@ -89,9 +90,39 @@ public sealed class WorkerPool : IWorkerPool
 
     public int StartWorker()
     {
-        var threadId = Interlocked.Increment(ref _nextThreadId) - 1;
-        var cell = _workerHostFactory.CreateWorkerCell(
-            threadId,
+        var cell = CreateWorkerCell();
+        StartCells([cell]);
+        return cell.WorkerHost.ThreadId;
+    }
+
+    public void StartRestoredWorkers(int workerCount, IReadOnlyList<GameSnapshot> snapshots)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(workerCount);
+        ArgumentNullException.ThrowIfNull(snapshots);
+        if (WorkerCount != 0)
+        {
+            throw new InvalidOperationException("Checkpoint recovery requires an empty worker pool.");
+        }
+
+        if (snapshots.Count > (long)workerCount * _settings.MaxActiveGames)
+        {
+            throw new InvalidOperationException("The checkpoint exceeds the game capacity of the worker pool.");
+        }
+
+        var cells = Enumerable.Range(0, workerCount).Select(_ => CreateWorkerCell()).ToArray();
+        var assignments = snapshots.Select((snapshot, index) => (Snapshot: snapshot, Cell: cells[index % workerCount])).ToArray();
+        foreach (var (snapshot, cell) in assignments)
+        {
+            cell.Worker.RestoreSnapshot(snapshot);
+        }
+
+        StartCells(cells);
+    }
+
+    private WorkerCell CreateWorkerCell()
+    {
+        return _workerHostFactory.CreateWorkerCell(
+            Interlocked.Increment(ref _nextThreadId) - 1,
             _settings,
             _timeProvider,
             _terminationObserver,
@@ -101,34 +132,48 @@ public sealed class WorkerPool : IWorkerPool
             this,
             _overflowSink,
             _snapshotStore);
-
-        cell.WorkerHost.Start();
-        (_overflowSink as BackupTransitThread)?.Start();
-
-        _cellsByThreadId[threadId] = cell;
-
-        lock (_routerLock)
-        {
-            foreach (var router in _attachedRouters)
-            {
-                router.RegisterWorker(threadId, cell.InputQueue);
-            }
-        }
-
-        return threadId;
     }
 
-    public void AttachRouter(PrimaryRouter router)
+    private void StartCells(IReadOnlyList<WorkerCell> cells)
     {
-        ArgumentNullException.ThrowIfNull(router);
-
-        lock (_routerLock)
+        (_overflowSink as BackupTransitThread)?.Start();
+        lock (_topologyLock)
         {
-            _attachedRouters.Add(router);
+            foreach (var cell in cells)
+            {
+                var threadId = cell.WorkerHost.ThreadId;
+                _cellsByThreadId[threadId] = cell;
+                var gameIds = cell.Scheduler.RegisteredGameIds;
+                foreach (var observer in _topologyObservers)
+                {
+                    observer.WorkerRegistered(threadId, cell.InputQueue, gameIds);
+                }
+            }
+
+            foreach (var cell in cells)
+            {
+                cell.WorkerHost.Start();
+            }
+        }
+    }
+
+    public void AttachRouter(IWorkerTopologyObserver observer)
+    {
+        ArgumentNullException.ThrowIfNull(observer);
+
+        lock (_topologyLock)
+        {
+            if (_topologyObservers.Contains(observer))
+            {
+                return;
+            }
+
             foreach (var (threadId, cell) in _cellsByThreadId)
             {
-                router.RegisterWorker(threadId, cell.InputQueue);
+                observer.WorkerRegistered(threadId, cell.InputQueue, cell.Scheduler.RegisteredGameIds);
             }
+
+            _topologyObservers.Add(observer);
         }
     }
 
@@ -151,32 +196,44 @@ public sealed class WorkerPool : IWorkerPool
 
     public void StopWorker(int threadId)
     {
-        var hasCell = _cellsByThreadId.TryRemove(threadId, out var removedCell);
-        _ = hasCell
-            ? 0
-            : throw new KeyNotFoundException($"Worker '{threadId}' is not running in the pool.");
+        var cell = DetachWorker(threadId);
+        cell.WorkerHost.Stop();
+        _ = cell.WorkerHost.Join(StopJoinTimeout);
+    }
 
-        lock (_routerLock)
+    private WorkerCell DetachWorker(int threadId)
+    {
+        lock (_topologyLock)
         {
-            foreach (var router in _attachedRouters)
+            if (!_cellsByThreadId.TryRemove(threadId, out var removedCell))
             {
-                router.UnregisterWorker(threadId);
+                throw new KeyNotFoundException($"Worker '{threadId}' is not running in the pool.");
             }
-        }
 
-        removedCell!.WorkerHost.Stop();
-        removedCell.WorkerHost.Join();
+            foreach (var observer in _topologyObservers)
+            {
+                observer.WorkerUnregistered(threadId);
+            }
+
+            return removedCell;
+        }
     }
 
     public void StopAll()
     {
-        var threadIds = _cellsByThreadId.Keys.ToList();
-        foreach (var threadId in threadIds)
+        var cells = _cellsByThreadId.Keys.Select(DetachWorker).ToArray();
+        foreach (var cell in cells)
         {
-            StopWorker(threadId);
+            cell.WorkerHost.Stop();
         }
 
         (_overflowSink as BackupTransitThread)?.Stop();
+        var stopTimer = Stopwatch.StartNew();
+        foreach (var cell in cells)
+        {
+            var remaining = StopJoinTimeout - stopTimer.Elapsed;
+            _ = cell.WorkerHost.Join(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
+        }
     }
 
     public bool TryPost(int threadId, InboundMessage message)

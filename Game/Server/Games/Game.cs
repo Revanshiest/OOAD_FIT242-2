@@ -1,13 +1,9 @@
 namespace GameServer.Games;
 
-using GameServer.Messaging;
-
-public sealed class Game : IGameRecipient, IActor
+public sealed class Game : IActor
 {
     private readonly GameCommandQueue _commandQueue = new();
     private readonly Dictionary<string, IActor> _childActors = new();
-    private bool _isAwaiting;
-    private DateTimeOffset _awaitStartedAt;
 
     public Game(string gameId, GamePriority priority, IScope scope)
     {
@@ -29,7 +25,11 @@ public sealed class Game : IGameRecipient, IActor
 
     public GameCommandQueue CommandQueue => _commandQueue;
 
-    public bool IsAwaitingExternalEvent => _isAwaiting;
+    public bool IsAwaitingExternalEvent => AwaitStartedAt.HasValue;
+
+    public DateTimeOffset? AwaitStartedAt { get; private set; }
+
+    internal bool IsTransferring { get; set; }
 
     public IReadOnlyCollection<IActor> ChildActors => _childActors.Values;
 
@@ -57,26 +57,28 @@ public sealed class Game : IGameRecipient, IActor
 
     public TimeSpan AwaitDuration(DateTimeOffset currentTime)
     {
-        _ = _isAwaiting
-            ? 0
-            : throw new InvalidOperationException($"Game '{GameId}' is not awaiting an external event.");
-
-        return currentTime - _awaitStartedAt;
+        return currentTime - RequireAwaitStartedAt();
     }
 
     public void SuspendForExternalEvent(DateTimeOffset currentTime)
     {
-        _isAwaiting = true;
-        _awaitStartedAt = currentTime;
+        AwaitStartedAt = currentTime;
     }
 
     public void ResumeFromExternalEvent()
     {
-        _ = _isAwaiting
-            ? 0
-            : throw new InvalidOperationException($"Game '{GameId}' is not awaiting an external event.");
+        RequireAwaitStartedAt();
+        AwaitStartedAt = null;
+    }
 
-        _isAwaiting = false;
+    private DateTimeOffset RequireAwaitStartedAt()
+    {
+        if (AwaitStartedAt is not DateTimeOffset startedAt)
+        {
+            throw new InvalidOperationException($"Game '{GameId}' is not awaiting an external event.");
+        }
+
+        return startedAt;
     }
 
     public void ExecuteNextCommand()
@@ -97,7 +99,7 @@ public sealed class Game : IGameRecipient, IActor
         int dispatched = 0;
         int failed = 0;
 
-        while (dispatched + failed < maxCommandCount && _commandQueue.HasCommands && !_isAwaiting)
+        while (dispatched + failed < maxCommandCount && _commandQueue.HasCommands && !IsAwaitingExternalEvent)
         {
             var command = _commandQueue.DequeueBatch(1)[0];
             try

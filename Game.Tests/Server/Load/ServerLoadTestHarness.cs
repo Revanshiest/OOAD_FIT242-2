@@ -31,35 +31,39 @@ public static class ServerLoadTestHarness
         CountingServerCommandDeserializer countingDeserializer,
         WorkerPool workerPool)
     {
-        var totalMessageCount = ProducerCount * MessagesPerProducer;
-        var loadStopwatch = Stopwatch.StartNew();
-
-        var producers = Enumerable
-            .Range(0, ProducerCount)
-            .Select(producerIndex => Task.Run(() => ProduceMessages(endpointFactory(producerIndex), producerIndex)))
-            .ToArray();
-
-        await Task.WhenAll(producers);
-
-        var allMessagesProcessed = SpinWait.SpinUntil(
-            () => countingDeserializer.DeserializedCount >= totalMessageCount,
-            ProcessingCompletionTimeoutMilliseconds);
-        loadStopwatch.Stop();
-
-        workerPool.StopAll();
-
-        if (!allMessagesProcessed)
+        const int configurationsWorkerLimit = 2;
+        try
         {
-            throw new TimeoutException($"Only {countingDeserializer.DeserializedCount} of {totalMessageCount} messages were processed within the timeout.");
+            foreach (var gameNumber in Enumerable.Range(0, GameCount))
+            {
+                var routingKey = gameNumber % configurationsWorkerLimit;
+                var createPayload = $$$"""{"key":{{{routingKey}}},"id":"game-{{{gameNumber}}}","token":"secret","command":"CreateItem","args":{"itemId":"ship1","type":"Ship","position":[0,0],"speed":[1,0]}}""";
+                AcceptMessage(endpointFactory(routingKey), createPayload);
+            }
+
+            var totalMessageCount = ProducerCount * MessagesPerProducer;
+            var loadStopwatch = Stopwatch.StartNew();
+            await Task.WhenAll(Enumerable.Range(0, ProducerCount)
+                .Select(producerIndex => Task.Run(() => ProduceMessages(endpointFactory(producerIndex), producerIndex))));
+
+            var allMessagesProcessed = SpinWait.SpinUntil(
+                () => countingDeserializer.ExecutedMoveCount >= totalMessageCount,
+                ProcessingCompletionTimeoutMilliseconds);
+            loadStopwatch.Stop();
+            if (!allMessagesProcessed)
+            {
+                throw new TimeoutException($"Only {countingDeserializer.ExecutedMoveCount} of {totalMessageCount} moves completed within the timeout.");
+            }
+
+            var elapsedTotalSeconds = loadStopwatch.Elapsed.TotalSeconds;
+            return new LoadRunResult(totalMessageCount, countingDeserializer.ExecutedMoveCount,
+                elapsedTotalSeconds, totalMessageCount / elapsedTotalSeconds,
+                workerPool.CollectStatistics().Select(statistics => statistics.GameCount).ToArray());
         }
-
-        var elapsedTotalSeconds = loadStopwatch.Elapsed.TotalSeconds;
-
-        return new LoadRunResult(
-            totalMessageCount,
-            countingDeserializer.DeserializedCount,
-            elapsedTotalSeconds,
-            totalMessageCount / elapsedTotalSeconds);
+        finally
+        {
+            workerPool.StopAll();
+        }
     }
 
     private static void ProduceMessages(Endpoint endpoint, int producerIndex)
@@ -70,23 +74,25 @@ public static class ServerLoadTestHarness
             .ForEach(sequenceNumber =>
             {
                 var requestPayload = BuildRequestPayload(producerIndex, sequenceNumber);
-                var messageAccepted = SpinWait.SpinUntil(
-                    () => endpoint.Accept(requestPayload).Accepted,
-                    MessageAcceptRetryTimeoutMilliseconds);
-
-                if (!messageAccepted)
-                {
-                    throw new TimeoutException($"Producer {producerIndex} failed to deliver message {sequenceNumber} within the timeout.");
-                }
+                AcceptMessage(endpoint, requestPayload);
             });
+    }
+
+    private static void AcceptMessage(Endpoint endpoint, string requestPayload)
+    {
+        if (!SpinWait.SpinUntil(() => endpoint.Accept(requestPayload).Accepted, MessageAcceptRetryTimeoutMilliseconds))
+        {
+            throw new TimeoutException("The endpoint did not accept a benchmark message within the timeout.");
+        }
     }
 
     private static string BuildRequestPayload(int producerIndex, int sequenceNumber)
     {
-        var gameNumber = (producerIndex * MessagesPerProducer + sequenceNumber) % GameCount;
+        var routingKey = producerIndex % 2;
+        var gameNumber = sequenceNumber % (GameCount / 2) * 2 + routingKey;
 
         return string.Concat(
-            "{\"key\":", producerIndex.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "{\"key\":", routingKey.ToString(System.Globalization.CultureInfo.InvariantCulture),
             ",\"id\":\"game-", gameNumber.ToString(System.Globalization.CultureInfo.InvariantCulture),
             "\",\"token\":\"secret\",\"command\":\"Move\",\"args\":{\"itemId\":\"ship1\"}}");
     }

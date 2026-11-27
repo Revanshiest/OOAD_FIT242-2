@@ -3,13 +3,14 @@ namespace GameServer.Scaling;
 using GameServer.Games;
 using GameServer.Messaging;
 using GameServer.Resharding;
-using GameServer.Routing;
 
 public interface IWorkerPool : ITransitResolver, IWorkerMessagePoster
 {
     int WorkerCount { get; }
 
     int StartWorker();
+
+    void StartRestoredWorkers(int workerCount, IReadOnlyList<GameSnapshot> snapshots);
 
     void StopWorker(int threadId);
 
@@ -21,7 +22,7 @@ public interface IWorkerPool : ITransitResolver, IWorkerMessagePoster
 
     IReadOnlyList<WorkerStatistics> CollectStatistics();
 
-    void AttachRouter(PrimaryRouter router);
+    void AttachRouter(IWorkerTopologyObserver observer);
 
     void ScaleDownWorker(int sourceThreadId, int targetThreadId, IGameMigrationCoordinator coordinator);
 }

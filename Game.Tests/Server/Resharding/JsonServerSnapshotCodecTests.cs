@@ -126,7 +126,7 @@ public class JsonServerSnapshotCodecTests
         game.Scope.Register("player1", item);
 
         scheduler.Register(game);
-        worker.SecondaryRouter.RegisterRecipient("game-types", game);
+        worker.SecondaryRouter.RegisterGame(game);
 
         inputQueue.TryWrite(new InboundMessage(0, string.Empty, "system", ServerCommandNames.TickMarker, "{}"));
         worker.ExecuteCycle(testTimestamp);

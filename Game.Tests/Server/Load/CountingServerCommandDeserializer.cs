@@ -6,15 +6,25 @@ using Game = GameServer.Games.Game;
 
 public sealed class CountingServerCommandDeserializer(IServerCommandDeserializer innerDeserializer) : IServerCommandDeserializer
 {
-    private int _deserializedCount;
+    private int _executedMoveCount;
 
-    public int DeserializedCount => Volatile.Read(ref _deserializedCount);
+    public int ExecutedMoveCount => Volatile.Read(ref _executedMoveCount);
 
     public ICommand Deserialize(InboundMessage message, Game targetGame)
     {
         var command = innerDeserializer.Deserialize(message, targetGame);
-        Interlocked.Increment(ref _deserializedCount);
-        return command;
+        return message.CommandName == ServerCommandNames.Move
+            ? new CountedCommand(command, () => Interlocked.Increment(ref _executedMoveCount))
+            : command;
+    }
+
+    private sealed class CountedCommand(ICommand innerCommand, Action onSuccess) : ICommand
+    {
+        public void Execute()
+        {
+            innerCommand.Execute();
+            onSuccess();
+        }
     }
 }
 
@@ -22,4 +32,5 @@ public sealed record LoadRunResult(
     int SentMessages,
     int ProcessedMessages,
     double ElapsedTotalSeconds,
-    double ProcessedMessagesPerSecond);
+    double ProcessedMessagesPerSecond,
+    IReadOnlyList<int> GameCountsByWorker);

@@ -9,6 +9,51 @@ namespace Game.Tests.Server.Resharding;
 public class GameMigrationCoordinatorTests
 {
     [Fact]
+    public void LocalMigration_WaitsForInstallationAndBufferDeliveryBeforeChangingRoute()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var sourceQueue = new BoundedMessageQueue<InboundMessage>(8);
+        var targetQueue = new BoundedMessageQueue<InboundMessage>(1);
+        var transport = new TestTransitResolver(new Dictionary<int, IMessageQueueWriter<InboundMessage>>
+        {
+            [0] = sourceQueue,
+            [1] = targetQueue
+        });
+        var routes = new ReshardingTable(2);
+        var coordinator = new GameMigrationCoordinator(routes, transport);
+        var settings = GameWorkerSettings.CreateDefault();
+        var support = new GameWorkerSupportServices(new JsonServerSnapshotCodec(), transport, new RecordingOverflowSink(), new InMemorySnapshotStore());
+        GameWorker CreateWorker(IMessageQueueReader<InboundMessage> queue) =>
+            new(queue, new PriorityRoundRobinScheduler(settings, new CommandRateLimiter(16, 64), NullGameTerminationObserver.Instance),
+                new JsonServerCommandDeserializer(), new DefaultGameFactory(), settings, support);
+        var source = CreateWorker(sourceQueue);
+        var target = CreateWorker(targetQueue);
+        Assert.True(sourceQueue.TryWrite(new InboundMessage(0, "game-1", "token", ServerCommandNames.CreateItem,
+            """{"itemId":"ship1","type":"Ship","position":[0,0],"speed":[1,0]}""")));
+        source.ExecuteCycle(now);
+        coordinator.BeginThreadMigration(new GameMigrationRequest("game-1", 0, 1));
+        var move = new InboundMessage(0, "game-1", "token", ServerCommandNames.Move, """{"itemId":"ship1"}""");
+        Assert.True(sourceQueue.TryWrite(move));
+        Assert.True(sourceQueue.TryWrite(move));
+
+        source.ExecuteCycle(now);
+        Assert.Equal(0, routes.ResolveRoute("game-1"));
+        target.ExecuteCycle(now);
+        source.ExecuteCycle(now);
+        Assert.Equal(0, routes.ResolveRoute("game-1"));
+        Assert.Equal(1, targetQueue.PendingCount);
+
+        target.ExecuteCycle(now);
+        source.ExecuteCycle(now);
+        target.ExecuteCycle(now);
+
+        Assert.Equal(1, routes.ResolveRoute("game-1"));
+        Assert.Empty(source.SecondaryRouter.LocalGames);
+        var game = Assert.Single(target.SecondaryRouter.LocalGames);
+        Assert.Equal(new Vector([2, 0]), game.Scope.GetItem("ship1").GetProperty("Position"));
+    }
+
+    [Fact]
     public void Migration_WhenTargetIsMissing_PreservesSourceGame()
     {
         var now = DateTimeOffset.UtcNow;
@@ -32,7 +77,7 @@ public class GameMigrationCoordinatorTests
     }
 
     [Fact]
-    public void BeginThreadMigration_UpdatesReshardingTable_AndPostsMigrateOutToSourceWorker()
+    public void BeginThreadMigration_KeepsSourceRoute_AndPostsMigrateOutToSourceWorker()
     {
         var reshardingTable = new ReshardingTable(2);
         var postedMessages = new List<(int ThreadId, InboundMessage Message)>();
@@ -41,7 +86,7 @@ public class GameMigrationCoordinatorTests
 
         migrationCoordinator.BeginThreadMigration(new GameMigrationRequest("game-1", 0, 1));
 
-        Assert.Equal(1, reshardingTable.ResolveRoute("game-1"));
+        Assert.Equal(0, reshardingTable.ResolveRoute("game-1"));
         var (postedThreadId, postedMessage) = Assert.Single(postedMessages);
         Assert.Equal(0, postedThreadId);
         Assert.Equal("game-1", postedMessage.GameId);
@@ -175,8 +220,10 @@ public class GameMigrationCoordinatorTests
         Assert.IsAssignableFrom<IGameMigrationCoordinator>(migrationCoord);
     }
 
-    private sealed class TestTransitResolver(IReadOnlyDictionary<int, IMessageQueueWriter<InboundMessage>> writers) : ITransitResolver
+    private sealed class TestTransitResolver(IReadOnlyDictionary<int, IMessageQueueWriter<InboundMessage>> writers) : ITransitResolver, IWorkerMessagePoster
     {
+        public bool TryPost(int threadId, InboundMessage message) => ResolveWriter(threadId).TryWrite(message);
+
         public IMessageQueueWriter<InboundMessage> ResolveWriter(int threadId)
         {
             if (writers.TryGetValue(threadId, out var writer))

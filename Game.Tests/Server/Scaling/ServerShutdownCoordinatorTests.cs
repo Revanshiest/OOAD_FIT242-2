@@ -142,6 +142,36 @@ public class ServerShutdownCoordinatorTests
 
         coordinator.Restart();
         Assert.False(endpoint.IsAcceptanceSealed);
+        workerPool.StopAll();
+    }
+
+    [Fact]
+    public void Restart_RestoresSnapshotsAndRoutesBeforeReopeningEndpoint()
+    {
+        var workerPool = CreateWorkerPool();
+        var router = new PrimaryRouter(new ReshardingTable(1));
+        workerPool.AttachRouter(router);
+        var originalWorker = workerPool.StartWorker();
+        var endpoint = new Endpoint(new WhitelistTokenAuthenticator(["token"]), new InboundMessageParser(), router);
+        var coordinator = new ServerShutdownCoordinator(workerPool, _snapshotStore, TimeProvider.System, TimeSpan.FromSeconds(2), endpoint);
+
+        try
+        {
+            Assert.True(workerPool.TryPost(originalWorker, CreateItemMessage("game-1", "ship1", "Ship", [1, 2], [0, 1])));
+
+            var result = coordinator.Restart();
+            var response = endpoint.Accept("""{"key":0,"id":"game-1","token":"token","command":"Move","args":{"itemId":"ship1"}}""");
+            var restoredItem = workerPool.TryGetGameScope(response.RoutingKey, "game-1")?.GetItem("ship1");
+
+            Assert.True(result.CompletedGracefully);
+            Assert.True(response.Accepted);
+            Assert.NotEqual(originalWorker, response.RoutingKey);
+            Assert.NotNull(restoredItem);
+        }
+        finally
+        {
+            workerPool.StopAll();
+        }
     }
 
     [Fact]

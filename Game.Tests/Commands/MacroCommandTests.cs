@@ -8,6 +8,24 @@ namespace Game.Tests;
 public class MacroCommandTests
 {
     [Fact]
+    public void Factory_CreatesMacroFromOrderedStringKeys()
+    {
+        var calls = new List<string>();
+        var factory = new MacroCommandFactory<List<string>>((step, log) => new RecordStepCommand(log, step));
+        var macro = factory.Create(["first", "second", "first"], calls);
+
+        Assert.Empty(calls);
+        macro.Execute();
+
+        Assert.Equal(new[] { "first", "second", "first" }, calls);
+    }
+
+    private sealed class RecordStepCommand(List<string> calls, string step) : ICommand
+    {
+        public void Execute() => calls.Add(step);
+    }
+
+    [Fact]
     public void MacroCommand_ExecutesAllCommands()
     {
         var cmd1 = new Mock<ICommand>();

@@ -12,6 +12,7 @@ public sealed class JsonServerSnapshotCodec : ISnapshotCodec
     private const string ItemIdFieldName = "itemId";
     private const string PropertiesFieldName = "properties";
     private const string QueuedCommandsFieldName = "queuedCommands";
+    private const string AwaitStartedAtFieldName = "awaitStartedAt";
 
     public string Serialize(GameSnapshot snapshot)
     {
@@ -44,7 +45,8 @@ public sealed class JsonServerSnapshotCodec : ISnapshotCodec
                 .EnumerateArray()
                 .Select(ParseItemSnapshot)
                 .ToList(),
-            queuedCommands);
+            queuedCommands,
+            payloadRoot.TryGetProperty(AwaitStartedAtFieldName, out var awaitStartedAt) ? awaitStartedAt.GetDateTimeOffset() : null);
     }
 
     private static void WriteSnapshot(Utf8JsonWriter writer, GameSnapshot snapshot)
@@ -66,6 +68,10 @@ public sealed class JsonServerSnapshotCodec : ISnapshotCodec
         writer.WriteEndArray();
 
         WriteQueuedCommandsIfAny(writer, snapshot.QueuedCommands);
+        if (snapshot.AwaitStartedAt is { } awaitStartedAt)
+        {
+            writer.WriteString(AwaitStartedAtFieldName, awaitStartedAt);
+        }
 
         writer.WriteEndObject();
     }

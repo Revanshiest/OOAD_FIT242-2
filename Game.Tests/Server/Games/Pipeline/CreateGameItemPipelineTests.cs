@@ -1,10 +1,22 @@
 using GameServer.Games;
 using GameServer.Games.Pipeline;
+using GameServer.Games.Rules;
 
 namespace Game.Tests.Server.Games.Pipeline;
 
 public class CreateGameItemPipelineTests
 {
+    [Fact]
+    public void Build_WithUnknownRuleStep_FailsBeforeCreatingAnyItem()
+    {
+        var scope = new Scope();
+        var specification = new GameItemCreationSpecification("ship1", "Ship", new Vector([1, 2]), new Vector([0, 1]));
+        var pipeline = new CreateGameItemPipeline(scope, specification);
+
+        Assert.Throws<ArgumentException>(() => pipeline.Build([GameRuleTemplates.CreateEmptyItem, "Item.Unknown"]));
+        Assert.False(scope.Contains("ship1"));
+    }
+
     [Fact]
     public void Build_ExecutedAsSingleMacro_CreatesItemThroughAllFourPipelineSteps()
     {

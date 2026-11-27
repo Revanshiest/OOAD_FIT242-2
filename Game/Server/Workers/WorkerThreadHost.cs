@@ -65,6 +65,8 @@ public sealed class WorkerThreadHost : IWorkerThreadHost
         _thread.Join();
     }
 
+    internal bool Join(TimeSpan timeout) => _thread.Join(timeout);
+
     private void RunLoop()
     {
         try

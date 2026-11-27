@@ -8,7 +8,8 @@ public sealed record GameSnapshot(
     string GameId,
     GameServer.Games.GamePriority Priority,
     IReadOnlyList<GameObjectSnapshot> Items,
-    IReadOnlyList<string>? QueuedCommands = null);
+    IReadOnlyList<string>? QueuedCommands = null,
+    DateTimeOffset? AwaitStartedAt = null);
 
 public interface ISnapshotCodec
 {
@@ -24,6 +25,8 @@ public interface ISnapshotStore
     int SavedSnapshotCount { get; }
 
     IReadOnlyList<GameSnapshot> LoadAll();
+
+    void Clear();
 }
 
 public sealed class InMemorySnapshotStore : ISnapshotStore
@@ -43,4 +46,6 @@ public sealed class InMemorySnapshotStore : ISnapshotStore
     {
         return _snapshotsByGameId.Values.ToList();
     }
+
+    public void Clear() => _snapshotsByGameId.Clear();
 }

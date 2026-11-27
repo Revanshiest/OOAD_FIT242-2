@@ -1,6 +1,7 @@
 namespace GameServer.Workers;
 
 using System.Collections.Frozen;
+using System.Collections.Concurrent;
 using Game.Commands;
 using Game.IoC;
 using GameServer.Games;
@@ -9,7 +10,7 @@ using Game = GameServer.Games.Game;
 
 public sealed class PriorityRoundRobinScheduler : IGameScheduler
 {
-    private readonly Dictionary<string, Game> _gamesById = new();
+    private readonly ConcurrentDictionary<string, Game> _gamesById = new();
     private readonly HashSet<string> _readyGameIds = new();
     private readonly Queue<Game> _readyHighPriorityGames = new();
     private readonly Queue<Game> _readyNormalPriorityGames = new();
@@ -47,7 +48,7 @@ public sealed class PriorityRoundRobinScheduler : IGameScheduler
 
     public bool HasReadyCommands => ReadyGameCount > 0;
 
-    public IReadOnlyCollection<string> RegisteredGameIds => _gamesById.Keys;
+    public IReadOnlyCollection<string> RegisteredGameIds => _gamesById.Keys.ToArray();
 
     public void Register(Game game)
     {
@@ -72,7 +73,7 @@ public sealed class PriorityRoundRobinScheduler : IGameScheduler
         _ = _gamesById.TryGetValue(game.GameId, out var currentGame)
             && ReferenceEquals(game, currentGame)
             && game.CommandQueue.HasCommands
-            && !game.IsAwaitingExternalEvent
+            && !game.IsAwaitingExternalEvent && !game.IsTransferring
             && EnqueueReady(game);
     }
 
@@ -132,7 +133,7 @@ public sealed class PriorityRoundRobinScheduler : IGameScheduler
 
     public void Unregister(string gameId, GameTerminationReason terminationReason)
     {
-        _ = _gamesById.Remove(gameId)
+        _ = _gamesById.TryRemove(gameId, out _)
             ? 0
             : throw new KeyNotFoundException($"Game '{gameId}' is not registered in the scheduler.");
 
@@ -143,7 +144,7 @@ public sealed class PriorityRoundRobinScheduler : IGameScheduler
     private IReadOnlyList<string> TerminateExpiredAwaitingGames(DateTimeOffset currentTime)
     {
         var expiredGameIds = _gamesById.Values
-            .Where(game => game.IsAwaitingExternalEvent && game.AwaitDuration(currentTime) > _settings.MaxExternalAwaitDuration)
+            .Where(game => !game.IsTransferring && game.IsAwaitingExternalEvent && game.AwaitDuration(currentTime) > _settings.MaxExternalAwaitDuration)
             .Select(game => game.GameId)
             .ToList();
 
@@ -159,7 +160,7 @@ public sealed class PriorityRoundRobinScheduler : IGameScheduler
     {
         var isKnown = _gamesById.TryGetValue(game.GameId, out var currentGame)
             && ReferenceEquals(game, currentGame)
-            && !game.IsAwaitingExternalEvent;
+            && !game.IsAwaitingExternalEvent && !game.IsTransferring;
         var admitted = isKnown && _rateLimiter.TryAdmit(game.GameId, currentTime);
 
         _ = isKnown && !admitted && EnqueueReadyInto(readyRing, game);

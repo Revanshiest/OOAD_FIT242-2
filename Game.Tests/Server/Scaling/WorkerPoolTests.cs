@@ -136,6 +136,10 @@ public class WorkerPoolTests
         Assert.Equal(2, primaryRouter.WorkerCount);
         Assert.Equal(2, reshardingTable.ThreadCount);
 
+        workerPool.StopWorker(secondThread);
+        Assert.Equal(1, primaryRouter.WorkerCount);
+        Assert.Equal(initialThread, primaryRouter.ResolveTarget(secondThread, "game-remaining").ThreadId);
+
         workerPool.StopAll();
     }
 
@@ -164,6 +168,36 @@ public class WorkerPoolTests
         Assert.Equal(1, reshardingTable.ResolveRoute("game-scale"));
 
         workerPool.StopAll();
+    }
+
+    [Fact]
+    public void Migration_WhenTargetRejectsAnExistingGame_KeepsSourceRouteAndGame()
+    {
+        var pool = CreateWorkerPool();
+        var source = pool.StartWorker();
+        var target = pool.StartWorker();
+        var routes = new ReshardingTable(2);
+        var coordinator = new GameMigrationCoordinator(routes, pool);
+
+        try
+        {
+            Assert.True(pool.TryPost(source, CreateItemMessage("game-1", "source-ship", "Ship", [0, 0], [1, 0])));
+            Assert.True(pool.TryPost(target, CreateItemMessage("game-1", "target-ship", "Ship", [0, 0], [1, 0])));
+            Assert.True(ConditionWaiter.WaitUntil(() => pool.TryGetGameScope(target, "game-1")?.Contains("target-ship") == true));
+
+            coordinator.BeginThreadMigration(new GameMigrationRequest("game-1", source, target));
+            Assert.True(pool.TryPost(source, MoveMessage("game-1", "source-ship")));
+
+            Assert.True(ConditionWaiter.WaitUntil(() => pool.TryGetGameScope(source, "game-1") is { } scope
+                && scope.Contains("source-ship") && scope.GetItem("source-ship").GetProperty(GameItemProperty.Position) is Vector position
+                && position.Equals(new Vector([1, 0]))));
+            Assert.Equal(source, routes.ResolveRoute("game-1"));
+            Assert.False(pool.TryGetGameScope(target, "game-1")!.Contains("source-ship"));
+        }
+        finally
+        {
+            pool.StopAll();
+        }
     }
 
     [Fact]

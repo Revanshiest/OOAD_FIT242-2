@@ -8,11 +8,8 @@ public sealed class BackupTransitThread : ITransitOverflowSink
 {
     public const int DefaultTransitQueueCapacity = 8192;
     private const int DeliveryRetryDelayMilliseconds = 5;
-    private readonly ConcurrentQueue<TransitEnvelope> _transitQueue = new();
-    private readonly AutoResetEvent _hasWork = new(false);
-    private readonly CancellationTokenSource _stopSource = new();
-    private readonly Thread _thread;
-    private int _started;
+    private readonly object _lifecycleGate = new();
+    private TransitRun? _run;
 
     public BackupTransitThread()
         : this(DefaultTransitQueueCapacity)
@@ -21,88 +18,90 @@ public sealed class BackupTransitThread : ITransitOverflowSink
 
     public BackupTransitThread(int transitQueueCapacity)
     {
-        _thread = new Thread(RunLoop)
-        {
-            IsBackground = true,
-            Name = "backup-transit"
-        };
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(transitQueueCapacity);
     }
 
-    public bool IsRunning => Volatile.Read(ref _started) == 1 && !_stopSource.IsCancellationRequested;
+    public bool IsRunning => Volatile.Read(ref _run) is { IsStopping: false };
 
     public void Overflow(InboundMessage message, IMessageQueueWriter<InboundMessage> targetWriter)
     {
         ArgumentNullException.ThrowIfNull(message);
         ArgumentNullException.ThrowIfNull(targetWriter);
 
-        Start();
-        _transitQueue.Enqueue(new TransitEnvelope(message, targetWriter));
-        _hasWork.Set();
+        lock (_lifecycleGate)
+        {
+            _run ??= new TransitRun();
+            if (_run.IsStopping)
+            {
+                throw new InvalidOperationException("The backup transit thread is stopping.");
+            }
+
+            _run.Enqueue(new TransitEnvelope(message, targetWriter));
+        }
     }
 
     public void Start()
     {
-        var shouldStart = Interlocked.CompareExchange(ref _started, 1, 0) == 0;
-        Action startAction = shouldStart ? _thread.Start : delegate { };
-        startAction();
+        lock (_lifecycleGate)
+        {
+            if (_run is null || _run.IsStopping)
+            {
+                _run = new TransitRun();
+            }
+        }
     }
 
     public void Stop()
     {
-        var shouldStop = !_stopSource.IsCancellationRequested;
-        Action stopAction = shouldStop ? StopAndSignal : delegate { };
-        stopAction();
-    }
-
-    private void StopAndSignal()
-    {
-        _stopSource.Cancel();
-        _hasWork.Set();
-    }
-
-    public void Join()
-    {
-        while (Volatile.Read(ref _started) == 1 && _thread.IsAlive)
+        lock (_lifecycleGate)
         {
-            _thread.Join();
-            break;
+            _run?.Stop();
         }
     }
 
-    private void RunLoop()
-    {
-        var waitHandles = new WaitHandle[] { _hasWork, _stopSource.Token.WaitHandle };
+    public void Join() => Volatile.Read(ref _run)?.Join();
 
-        try
+    private sealed class TransitRun
+    {
+        private readonly ConcurrentQueue<TransitEnvelope> _queue = new();
+        private readonly AutoResetEvent _hasWork = new(false);
+        private readonly CancellationTokenSource _stop = new();
+        private readonly Thread _thread;
+
+        public TransitRun()
         {
-            while (!_stopSource.IsCancellationRequested)
+            _thread = new Thread(RunLoop) { IsBackground = true, Name = "backup-transit" };
+            _thread.Start();
+        }
+
+        public bool IsStopping => _stop.IsCancellationRequested;
+
+        public void Enqueue(TransitEnvelope envelope)
+        {
+            _queue.Enqueue(envelope);
+            _hasWork.Set();
+        }
+
+        public void Stop() => _stop.Cancel();
+
+        public void Join() => _thread.Join();
+
+        private void RunLoop()
+        {
+            var waitHandles = new WaitHandle[] { _hasWork, _stop.Token.WaitHandle };
+            while (!IsStopping)
             {
-                var workProcessed = ProcessPendingQueue();
-                _ = !workProcessed && WaitHandle.WaitAny(waitHandles) >= 0;
+                if (!_queue.TryDequeue(out var envelope))
+                {
+                    WaitHandle.WaitAny(waitHandles);
+                    continue;
+                }
+
+                while (!IsStopping && !envelope.TargetWriter.TryWrite(envelope.Message))
+                {
+                    _stop.Token.WaitHandle.WaitOne(DeliveryRetryDelayMilliseconds);
+                }
             }
         }
-        catch (OperationCanceledException)
-        {
-        }
-    }
-
-    private bool ProcessPendingQueue()
-    {
-        var hasItem = _transitQueue.TryDequeue(out var transitEnvelope);
-        _ = hasItem && DeliverTransitEnvelope(transitEnvelope!);
-        return hasItem;
-    }
-
-    private bool DeliverTransitEnvelope(TransitEnvelope transitEnvelope)
-    {
-        var delivered = transitEnvelope.TargetWriter.TryWrite(transitEnvelope.Message);
-
-        while (!delivered && !_stopSource.IsCancellationRequested)
-        {
-            _stopSource.Token.WaitHandle.WaitOne(DeliveryRetryDelayMilliseconds);
-            delivered = !_stopSource.IsCancellationRequested && transitEnvelope.TargetWriter.TryWrite(transitEnvelope.Message);
-        }
-
-        return true;
     }
 }

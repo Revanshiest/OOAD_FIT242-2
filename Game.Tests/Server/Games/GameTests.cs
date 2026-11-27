@@ -25,6 +25,7 @@ public class GameTests
         game.SuspendForExternalEvent(TestTimestamp);
 
         Assert.True(game.IsAwaitingExternalEvent);
+        Assert.Equal(TestTimestamp, game.AwaitStartedAt);
         Assert.Equal(TimeSpan.Zero, game.AwaitDuration(TestTimestamp));
     }
 
@@ -56,6 +57,7 @@ public class GameTests
         game.ResumeFromExternalEvent();
 
         Assert.False(game.IsAwaitingExternalEvent);
+        Assert.Null(game.AwaitStartedAt);
     }
 
     [Fact]

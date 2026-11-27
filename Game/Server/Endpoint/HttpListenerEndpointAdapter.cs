@@ -23,7 +23,7 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
             [EndpointRejectionReason.AuthenticationFailed] = HttpStatusCode.UnprocessableEntity,
             [EndpointRejectionReason.MalformedMessage] = HttpStatusCode.UnprocessableEntity,
             [EndpointRejectionReason.RateLimited] = HttpStatusCode.UnprocessableEntity,
-            [EndpointRejectionReason.PayloadTooLarge] = HttpStatusCode.UnprocessableEntity,
+            [EndpointRejectionReason.PayloadTooLarge] = HttpStatusCode.RequestEntityTooLarge,
             [EndpointRejectionReason.ForbiddenCommand] = HttpStatusCode.Forbidden,
             [EndpointRejectionReason.ServerUnavailable] = HttpStatusCode.ServiceUnavailable
         }.ToFrozenDictionary();
@@ -175,8 +175,12 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
 
     private void HandleGetWithEntityBody(HttpListenerContext context)
     {
-        using var bodyReader = new StreamReader(context.Request.InputStream, Encoding.UTF8);
-        var body = bodyReader.ReadToEnd();
+        var body = ReadRequestBody(context);
+        if (body is null)
+        {
+            return;
+        }
+
         var isValidJson = !string.IsNullOrWhiteSpace(body) && body.TrimStart().StartsWith("{");
 
         Action<HttpListenerContext> action = isValidJson
@@ -193,9 +197,31 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
 
     private void HandleAcceptRequest(HttpListenerContext context)
     {
-        using var bodyReader = new StreamReader(context.Request.InputStream, Encoding.UTF8);
-        var requestPayload = bodyReader.ReadToEnd();
-        ProcessAndRespond(context, requestPayload);
+        var requestPayload = ReadRequestBody(context);
+        if (requestPayload is not null)
+        {
+            ProcessAndRespond(context, requestPayload);
+        }
+    }
+
+    private static string? ReadRequestBody(HttpListenerContext context)
+    {
+        const int maximumBytes = InboundMessageParser.MaxPayloadLengthBytes;
+        if (context.Request.ContentLength64 <= maximumBytes)
+        {
+            var buffer = new byte[maximumBytes + 1];
+            var bytesRead = context.Request.InputStream.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false);
+            if (bytesRead <= maximumBytes)
+            {
+                var payload = buffer.AsSpan(0, bytesRead);
+                var preamble = Encoding.UTF8.Preamble;
+                return Encoding.UTF8.GetString(payload.StartsWith(preamble) ? payload[preamble.Length..] : payload);
+            }
+        }
+
+        var rejection = new EndpointResponse(false, 0, EndpointRejectionReason.PayloadTooLarge);
+        WriteJsonResponse(context, HttpStatusCode.RequestEntityTooLarge, JsonSerializer.Serialize(rejection, ResponseSerializerOptions));
+        return null;
     }
 
     private void ProcessAndRespond(HttpListenerContext context, string requestPayload)

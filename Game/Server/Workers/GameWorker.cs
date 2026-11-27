@@ -20,6 +20,7 @@ public sealed class GameWorker : IGameWorker
 {
     private const string ControlCommandPrefix = "Server.";
     private static readonly TimeSpan ProxyTtl = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan TransferTimeout = TimeSpan.FromSeconds(5);
     private readonly int _threadId;
     private readonly IMessageQueueReader<InboundMessage> _inputQueue;
     private readonly ISecondaryRouter _secondaryRouter;
@@ -28,6 +29,8 @@ public sealed class GameWorker : IGameWorker
     private readonly GameWorkerSupportServices _supportServices;
     private readonly ConcurrentDictionary<string, Func<InboundMessage, bool>> _controlHandlers;
     private readonly ConcurrentDictionary<string, int> _migratingTargetByGameId = new();
+    private readonly Dictionary<string, PendingLocalTransfer> _localTransfers = new();
+    private DateTimeOffset _cycleTime;
     private volatile bool _isSealedByTickMarker;
     private volatile bool _isAwaitingFinalSnapshot;
     private volatile bool _isShutdownCompleted;
@@ -144,6 +147,7 @@ public sealed class GameWorker : IGameWorker
         var cycleResult = RouteAndDispatch(incomingMessages, currentTime);
 
         FinalizeCompletedMigrations();
+        AdvanceLocalTransfers(currentTime);
         PruneExpiredProxies(currentTime);
         FinalizeShutdownSnapshotIfDrained();
 
@@ -154,6 +158,7 @@ public sealed class GameWorker : IGameWorker
     {
         ArgumentNullException.ThrowIfNull(incomingMessages);
 
+        _cycleTime = currentTime;
         int routedCount = incomingMessages.Count(RouteOneMessage);
         int rejectedCount = incomingMessages.Count - routedCount;
 
@@ -174,6 +179,20 @@ public sealed class GameWorker : IGameWorker
 
     private bool RouteOneMessage(InboundMessage message)
     {
+        if (!message.CommandName.StartsWith(ControlCommandPrefix, StringComparison.Ordinal))
+        {
+            if (_isSealedByTickMarker)
+            {
+                return false;
+            }
+
+            if (_localTransfers.TryGetValue(message.GameId, out var transfer))
+            {
+                transfer.Buffer(message);
+                return true;
+            }
+        }
+
         var handler = _controlHandlers.GetValueOrDefault(message.CommandName)
             ?? TryResolveDynamicControlHandler(message.CommandName);
 
@@ -213,23 +232,7 @@ public sealed class GameWorker : IGameWorker
 
     private bool HandleResumeMessage(InboundMessage message)
     {
-        var targetGame = _scheduler.FindGame(message.GameId);
-        return targetGame != null && ResumeGame(targetGame);
-    }
-
-    private bool ResumeGame(Game targetGame)
-    {
-        if (targetGame.IsAwaitingExternalEvent)
-        {
-            targetGame.ResumeFromExternalEvent();
-        }
-        else
-        {
-            targetGame.CommandQueue.TryResumePendingSuspension();
-        }
-
-        _scheduler.NotifyCommandsQueued(targetGame);
-        return true;
+        return _secondaryRouter.FindRecipient(message.GameId)?.TryDeliver(message) == true;
     }
 
     private bool HandleTickMarkerMessage(InboundMessage message)
@@ -270,10 +273,12 @@ public sealed class GameWorker : IGameWorker
         _isSealedByTickMarker = true;
         _isAwaitingFinalSnapshot = true;
 
-        foreach (var game in _secondaryRouter.Recipients.OfType<Game>())
+        foreach (var game in _secondaryRouter.LocalGames)
         {
-            game.CommandQueue.EnqueueTickMarker(new EmptyCommand());
-            _scheduler.NotifyCommandsQueued(game);
+            if (!game.IsTransferring)
+            {
+                EnqueueTickMarkerAndNotify(game);
+            }
         }
 
         return true;
@@ -281,6 +286,11 @@ public sealed class GameWorker : IGameWorker
 
     private bool HandleMigrateOutMessage(InboundMessage message)
     {
+        if (message.LocalTransfer is { } transfer)
+        {
+            return BeginLocalTransfer(transfer);
+        }
+
         try
         {
             using var argumentsDocument = JsonDocument.Parse(message.CommandArguments);
@@ -306,25 +316,26 @@ public sealed class GameWorker : IGameWorker
 
     private bool HandleMigrateInMessage(InboundMessage message)
     {
+        if (message.LocalTransfer is { } transfer)
+        {
+            return transfer.TryInstall(() => !_isSealedByTickMarker && _secondaryRouter.CanRegisterGame
+                && _secondaryRouter.FindRecipient(message.GameId) is null
+                && RestoreFreshMigratedGame(_supportServices.SnapshotCodec.Deserialize(message.CommandArguments)));
+        }
+
         try
         {
             var snapshot = _supportServices.SnapshotCodec.Deserialize(message.CommandArguments);
             var existingRecipient = _secondaryRouter.FindRecipient(snapshot.GameId);
 
             return existingRecipient is not null
-                ? MergeIntoExistingRecipient(existingRecipient, snapshot)
+                ? _scheduler.FindGame(snapshot.GameId) is { } existingGame && ExecuteMerge(existingGame, snapshot)
                 : RestoreFreshMigratedGame(snapshot);
         }
         catch (Exception exception) when (exception is ArgumentException or JsonException or KeyNotFoundException)
         {
             return false;
         }
-    }
-
-    private bool MergeIntoExistingRecipient(IGameRecipient existingRecipient, GameSnapshot snapshot)
-    {
-        var existingGame = existingRecipient as Game;
-        return existingGame != null && ExecuteMerge(existingGame, snapshot);
     }
 
     private bool ExecuteMerge(Game existingGame, GameSnapshot snapshot)
@@ -335,11 +346,7 @@ public sealed class GameWorker : IGameWorker
                 && RegisterRestoredItem(existingGame.Scope, itemSnapshot);
         }
 
-        foreach (var commandDescriptor in snapshot.QueuedCommands ?? [])
-        {
-            var command = GameSnapshotService.RestoreCommand(commandDescriptor, existingGame, existingGame.Scope);
-            existingGame.CommandQueue.Enqueue(command);
-        }
+        _snapshotService.RestorePendingCommands(existingGame, snapshot.QueuedCommands ?? []);
 
         _ = (snapshot.QueuedCommands?.Count ?? 0) > 0 && NotifyQueued(existingGame);
         return true;
@@ -359,11 +366,96 @@ public sealed class GameWorker : IGameWorker
 
     private bool RestoreFreshMigratedGame(GameSnapshot snapshot)
     {
-        var restoredGame = _snapshotService.RestoreGame(snapshot);
-        _secondaryRouter.RegisterRecipient(snapshot.GameId, restoredGame);
-        _scheduler.Register(restoredGame);
-        _scheduler.NotifyCommandsQueued(restoredGame);
+        RestoreSnapshot(snapshot);
         return true;
+    }
+
+    internal void RestoreSnapshot(GameSnapshot snapshot)
+    {
+        var restoredGame = _snapshotService.RestoreGame(snapshot);
+        _scheduler.Register(restoredGame);
+        _secondaryRouter.RegisterGame(restoredGame);
+    }
+
+    private bool BeginLocalTransfer(LocalGameTransfer transfer)
+    {
+        var request = transfer.Request;
+        var game = _scheduler.FindGame(request.GameId);
+        if (_isSealedByTickMarker || game is null || game.IsTransferring || game.CommandQueue.IsSealedByTickMarker)
+        {
+            transfer.Reject();
+            return false;
+        }
+
+        try
+        {
+            var destination = _supportServices.TransitResolver.ResolveWriter(request.TargetThreadId);
+            var payload = _supportServices.SnapshotCodec.Serialize(_snapshotService.CaptureSnapshot(game));
+            var snapshotMessage = new InboundMessage(request.TargetThreadId, request.GameId, "system",
+                ServerCommandNames.MigrateIn, payload)
+            {
+                LocalTransfer = transfer
+            };
+            _localTransfers.Add(request.GameId, new PendingLocalTransfer(transfer, destination, snapshotMessage,
+                _cycleTime + TransferTimeout));
+            game.IsTransferring = true;
+            return true;
+        }
+        catch
+        {
+            transfer.Reject();
+            throw;
+        }
+    }
+
+    private void AdvanceLocalTransfers(DateTimeOffset currentTime)
+    {
+        foreach (var (gameId, pending) in _localTransfers.ToArray())
+        {
+            switch (pending.Advance(currentTime))
+            {
+                case TransferOutcome.Rollback:
+                    RollBackLocalTransfer(gameId, pending);
+                    break;
+                case TransferOutcome.ReadyToPublish:
+                    PublishLocalTransfer(gameId, pending, currentTime);
+                    break;
+            }
+        }
+    }
+
+    private void RollBackLocalTransfer(string gameId, PendingLocalTransfer pending)
+    {
+        _localTransfers.Remove(gameId);
+        var game = _scheduler.FindGame(gameId)!;
+        game.IsTransferring = false;
+        _scheduler.NotifyCommandsQueued(game);
+
+        foreach (var message in pending.CopyBufferedMessages())
+        {
+            if (message.CommandName == ServerCommandNames.Resume)
+            {
+                HandleResumeMessage(message);
+            }
+            else
+            {
+                _secondaryRouter.RouteMessage(message, false, _migratingTargetByGameId);
+            }
+        }
+
+        if (_isSealedByTickMarker)
+        {
+            EnqueueTickMarkerAndNotify(game);
+        }
+    }
+
+    private void PublishLocalTransfer(string gameId, PendingLocalTransfer pending, DateTimeOffset currentTime)
+    {
+        pending.Transfer.PublishRoute();
+        UnregisterGame(gameId, GameTerminationReason.GameTransferred);
+        _secondaryRouter.RegisterRecipient(gameId,
+            new GameProxy(gameId, pending.Destination, _supportServices.OverflowSink, currentTime));
+        _localTransfers.Remove(gameId);
     }
 
     public bool WaitForIncomingMessage(TimeSpan waitTimeout, CancellationToken cancellationToken)
@@ -464,7 +556,7 @@ public sealed class GameWorker : IGameWorker
         var shouldFinalize = _isAwaitingFinalSnapshot && !HasUnfinishedGameWork();
         while (shouldFinalize)
         {
-            foreach (var game in _secondaryRouter.Recipients.OfType<Game>())
+            foreach (var game in _secondaryRouter.LocalGames)
             {
                 _supportServices.SnapshotStore.Save(_snapshotService.CaptureSnapshot(game));
             }
@@ -477,9 +569,8 @@ public sealed class GameWorker : IGameWorker
 
     private bool HasUnfinishedGameWork()
     {
-        return _migratingTargetByGameId.Count > 0
-            || _secondaryRouter.Recipients
-                .OfType<Game>()
+        return _localTransfers.Count > 0 || _migratingTargetByGameId.Count > 0
+            || _secondaryRouter.LocalGames
                 .Any(game => !game.IsAwaitingExternalEvent && (game.CommandQueue.HasCommands || !game.CommandQueue.IsSealedByTickMarker));
     }
 

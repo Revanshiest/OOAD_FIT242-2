@@ -2,17 +2,28 @@ using System.Linq.Expressions;
 using Game.IoC;
 using GameServer.Messaging;
 using GameServer.Resharding;
+using GameServer.Scaling;
 
 namespace GameServer.Routing;
 
-public sealed class PrimaryRouter : IRouter
+public sealed class PrimaryRouter : IRouter, IWorkerTopologyObserver
 {
     private static readonly Func<IReshardingTable, string, int, int> RouteCacher = CompileRouteCacher();
 
     private readonly IReshardingTable _reshardingTable;
     private readonly List<IMessageQueueWriter<InboundMessage>?> _writersByThreadId;
     private readonly GeneratedRouterDispatcher _hashDispatcher;
+    private readonly Func<int, string, int, RouteTarget> _dispatch;
     private readonly object _syncLock = new();
+
+    public PrimaryRouter(IReshardingTable reshardingTable)
+    {
+        ArgumentNullException.ThrowIfNull(reshardingTable);
+        _writersByThreadId = [];
+        _reshardingTable = reshardingTable;
+        _hashDispatcher = new GeneratedRouterDispatcher();
+        _dispatch = _hashDispatcher.DispatchGame;
+    }
 
     public PrimaryRouter(
         IReadOnlyList<IMessageQueueWriter<InboundMessage>> writersByThreadId,
@@ -28,6 +39,7 @@ public sealed class PrimaryRouter : IRouter
         _writersByThreadId = writersByThreadId.Cast<IMessageQueueWriter<InboundMessage>?>().ToList();
         _reshardingTable = reshardingTable;
         _hashDispatcher = new GeneratedRouterDispatcher(writersByThreadId);
+        _dispatch = (routingKey, _, overrideThreadId) => _hashDispatcher.Dispatch(routingKey, overrideThreadId);
     }
 
     public static PrimaryRouter Create(IReadOnlyList<IMessageQueueWriter<InboundMessage>> writersByThreadId, int threadCount)
@@ -45,6 +57,23 @@ public sealed class PrimaryRouter : IRouter
     public IReshardingTable ReshardingTable => _reshardingTable;
 
     public int WorkerCount => _hashDispatcher.WriterCount;
+
+    void IWorkerTopologyObserver.WorkerRegistered(
+        int threadId,
+        IMessageQueueWriter<InboundMessage> writer,
+        IReadOnlyCollection<string> gameIds)
+    {
+        lock (_syncLock)
+        {
+            RegisterWorker(threadId, writer);
+            foreach (var gameId in gameIds)
+            {
+                _reshardingTable.GetOrAddRoute(gameId, threadId);
+            }
+        }
+    }
+
+    void IWorkerTopologyObserver.WorkerUnregistered(int threadId) => UnregisterWorker(threadId);
 
     public void RegisterWorker(int threadId, IMessageQueueWriter<InboundMessage> writer)
     {
@@ -96,9 +125,9 @@ public sealed class PrimaryRouter : IRouter
         lock (_syncLock)
         {
             var overrideId = _reshardingTable.ResolveRoute(gameId) ?? -1;
-            var target = _hashDispatcher.Dispatch(routingKey, overrideId);
+            var target = _dispatch(routingKey, gameId, overrideId);
             var chosenThreadId = RouteCacher(_reshardingTable, gameId, target.ThreadId);
-            return _hashDispatcher.Dispatch(routingKey, chosenThreadId);
+            return _dispatch(routingKey, gameId, chosenThreadId);
         }
     }
 

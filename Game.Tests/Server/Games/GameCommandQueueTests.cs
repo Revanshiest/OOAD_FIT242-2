@@ -78,6 +78,23 @@ public class GameCommandQueueTests
     }
 
     [Fact]
+    public void EnqueueTickMarker_IgnoresRepeatsEvenAfterOriginalMarkerWasRead()
+    {
+        var queue = new GameCommandQueue();
+        var firstMarker = new RecordingCommand();
+        queue.EnqueueTickMarker(firstMarker);
+        queue.EnqueueTickMarker(new RecordingCommand());
+
+        Assert.Same(firstMarker, Assert.Single(queue.DequeueBatch(10)));
+
+        queue.EnqueueTickMarker(new RecordingCommand());
+
+        Assert.True(queue.IsSealedByTickMarker);
+        Assert.Empty(queue.DequeueBatch(10));
+        Assert.Throws<InvalidOperationException>(() => queue.Enqueue(new RecordingCommand()));
+    }
+
+    [Fact]
     public void DequeueBatch_DequeuesDirectly_WithoutIntermediateListAllocation()
     {
         var queue = new GameCommandQueue();

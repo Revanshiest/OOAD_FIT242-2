@@ -14,6 +14,6 @@ public interface IGameCommandQueue
 
     IReadOnlyList<ICommand> DequeueBatch(int maxCommandCount);
 
-    IReadOnlyList<string> GetUnprocessedCommandsSnapshot();
+    IReadOnlyList<ICommand> CopyPendingCommands();
 }
 

@@ -11,6 +11,28 @@ namespace Game.Tests.Server.Routing;
 
 public class PrimaryRouterTests
 {
+    [Fact]
+    public void DynamicRouter_RendezvousPlacementKeepsGamesOutsideRemovedWorker()
+    {
+        var router = new PrimaryRouter(new ReshardingTable(1));
+        router.RegisterWorker(0, new RecordingMessageWriter());
+        router.RegisterWorker(1, new RecordingMessageWriter());
+        router.RegisterWorker(2, new RecordingMessageWriter());
+        var gameIds = Enumerable.Range(0, 128).Select(index => $"game-{index}").ToArray();
+        var before = gameIds.ToDictionary(gameId => gameId, gameId => router.ResolveTarget(0, gameId).ThreadId);
+
+        router.UnregisterWorker(1);
+        var newRouter = new PrimaryRouter(new ReshardingTable(1));
+        newRouter.RegisterWorker(0, new RecordingMessageWriter());
+        newRouter.RegisterWorker(2, new RecordingMessageWriter());
+
+        Assert.Contains(1, before.Values);
+        foreach (var gameId in gameIds.Where(gameId => before[gameId] != 1))
+        {
+            Assert.Equal(before[gameId], newRouter.ResolveTarget(0, gameId).ThreadId);
+        }
+    }
+
     private readonly List<RecordingMessageWriter> _recordingWriters =
     [
         new RecordingMessageWriter(),

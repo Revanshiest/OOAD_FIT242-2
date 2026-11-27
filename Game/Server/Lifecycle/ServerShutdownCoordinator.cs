@@ -52,16 +52,24 @@ public sealed class ServerShutdownCoordinator : IServerShutdownCoordinator
     public ServerShutdownResult SoftStop()
     {
         _endpoint?.SealAcceptance();
-        RequestWorkersSeal();
+        _snapshotStore.Clear();
 
-        var shutdownDeadline = _timeProvider.GetUtcNow() + _softStopTimeout;
+        var shutdownStartedAt = _timeProvider.GetTimestamp();
+        var workerIds = _workerPool.CollectStatistics().Select(statistics => statistics.ThreadId).ToArray();
+        var awaitingTick = workerIds;
 
-        while (_timeProvider.GetUtcNow() < shutdownDeadline && !AreAllWorkersDrained())
+        while (_timeProvider.GetElapsedTime(shutdownStartedAt) < _softStopTimeout)
         {
+            awaitingTick = awaitingTick.Where(threadId => !TrySealWorker(threadId)).ToArray();
+            if (awaitingTick.Length == 0 && workerIds.All(_workerPool.IsWorkerDrained))
+            {
+                break;
+            }
+
             Thread.Sleep(PollInterval);
         }
 
-        var completedGracefully = AreAllWorkersDrained();
+        var completedGracefully = awaitingTick.Length == 0 && workerIds.All(_workerPool.IsWorkerDrained);
         _workerPool.StopAll();
 
         return new ServerShutdownResult(completedGracefully, _snapshotStore.SavedSnapshotCount);
@@ -77,25 +85,19 @@ public sealed class ServerShutdownCoordinator : IServerShutdownCoordinator
 
     public ServerShutdownResult Restart()
     {
+        var workerCount = _workerPool.WorkerCount;
         var stopResult = SoftStop();
-        _endpoint?.ResumeAcceptance();
+        if (stopResult.CompletedGracefully)
+        {
+            _workerPool.StartRestoredWorkers(Math.Max(1, workerCount), _snapshotStore.LoadAll());
+            _endpoint?.ResumeAcceptance();
+        }
+
         return stopResult;
     }
 
-    private void RequestWorkersSeal()
+    private bool TrySealWorker(int threadId)
     {
-        _workerPool
-            .CollectStatistics()
-            .ToList()
-            .ForEach(statistics => _workerPool.TryPost(
-                statistics.ThreadId,
-                new InboundMessage(statistics.ThreadId, string.Empty, "system", ServerCommandNames.TickMarker, "{}")));
-    }
-
-    private bool AreAllWorkersDrained()
-    {
-        return _workerPool
-            .CollectStatistics()
-            .All(statistics => _workerPool.IsWorkerDrained(statistics.ThreadId));
+        return _workerPool.TryPost(threadId, new InboundMessage(threadId, string.Empty, "system", ServerCommandNames.TickMarker, "{}"));
     }
 }
