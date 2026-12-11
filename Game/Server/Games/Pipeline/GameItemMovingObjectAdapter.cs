@@ -5,9 +5,9 @@ using GameServer.Games;
 
 public sealed class GameItemMovingObjectAdapter : IMovingObject
 {
-    private readonly IGameItem _item;
+    private readonly IMutableGameItem _item;
 
-    public GameItemMovingObjectAdapter(IGameItem item)
+    public GameItemMovingObjectAdapter(IMutableGameItem item)
     {
         _item = item ?? throw new ArgumentNullException(nameof(item));
     }

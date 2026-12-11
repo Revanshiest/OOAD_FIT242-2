@@ -83,6 +83,25 @@ public class GameTests
     }
 
     [Fact]
+    public void Execution_LeavesPendingCommandInQueue_UntilGameResumes()
+    {
+        var game = CreateGame();
+        var command = new RecordingCommand();
+        game.Tell(command);
+        game.SuspendForExternalEvent(DateTimeOffset.UnixEpoch);
+
+        Assert.Throws<InvalidOperationException>(game.ExecuteNextCommand);
+        Assert.Equal((0, 0), game.ExecuteBatch(1));
+        Assert.Equal(1, game.CommandQueue.Count);
+        Assert.False(command.WasExecuted);
+
+        game.ResumeFromExternalEvent();
+        game.ExecuteNextCommand();
+
+        Assert.True(command.WasExecuted);
+    }
+
+    [Fact]
     public void ExecuteNextCommand_ThrowsInvalidOperationException_WhenQueueIsEmpty()
     {
         var game = CreateGame();

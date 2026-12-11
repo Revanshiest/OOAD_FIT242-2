@@ -1,7 +1,6 @@
 namespace Game.Tests.Server.IoC;
 
 using Game;
-using Game.Commands;
 using Game.IoC;
 using GameServer.Games;
 using GameServer.Games.Pipeline;
@@ -12,9 +11,7 @@ public class RegisterIoCDependencyServerItemAdaptersTests
     [Fact]
     public void ServerItemAdapters_AdaptsGameItemToIMovingObject_ViaIoC()
     {
-        new InitCommand().Execute();
-        var testScope = Ioc.Resolve<object>("IoC.Scope.Create");
-        Ioc.Resolve<ICommand>("IoC.Scope.Current.Set", testScope).Execute();
+        using var testScope = IoCTestScope.Initialize();
 
         new RegisterIoCDependencyServerItemAdapters().Execute();
         new RegisterIoCDependencyMoveCommand().Execute();

@@ -1,5 +1,4 @@
 using GameServer.Games;
-using Game.Tests.Server;
 
 namespace Game.Tests.Server.Games;
 

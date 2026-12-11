@@ -1,17 +1,14 @@
-using Game;
 using Game.Commands;
 using Game.IoC;
 using Moq;
-using Xunit;
 
 namespace Game.Tests;
 
-public class RegisterIoCDependencyMacroCommandTests
+public class RegisterIoCDependencyMacroCommandTests : IDisposable
 {
-    public RegisterIoCDependencyMacroCommandTests()
-    {
-        IoCTestScope.Initialize();
-    }
+    private readonly IoCTestScope _scope = IoCTestScope.Initialize();
+
+    public void Dispose() => _scope.Dispose();
 
     [Fact]
     public void Execute_Should_Register_MacroCommand_Dependency()

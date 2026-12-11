@@ -7,11 +7,3 @@ public interface IGameFactory
 {
     Game Create(string gameId);
 }
-
-public sealed class DefaultGameFactory : IGameFactory
-{
-    public Game Create(string gameId)
-    {
-        return new Game(gameId, GamePriority.Normal, new Scope());
-    }
-}

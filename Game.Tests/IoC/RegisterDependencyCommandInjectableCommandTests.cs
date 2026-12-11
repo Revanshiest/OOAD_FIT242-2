@@ -1,16 +1,13 @@
-using Game;
 using Game.Commands;
 using Game.IoC;
-using Xunit;
 
 namespace Game.Tests;
 
-public class RegisterDependencyCommandInjectableCommandTests
+public class RegisterDependencyCommandInjectableCommandTests : IDisposable
 {
-    public RegisterDependencyCommandInjectableCommandTests()
-    {
-        IoCTestScope.Initialize();
-    }
+    private readonly IoCTestScope _scope = IoCTestScope.Initialize();
+
+    public void Dispose() => _scope.Dispose();
 
     [Fact]
     public void Execute_RegistersDependency_ResolvesAsAllRequiredTypes()

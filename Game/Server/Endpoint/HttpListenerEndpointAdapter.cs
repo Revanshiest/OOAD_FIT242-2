@@ -1,5 +1,7 @@
 using System.Collections.Frozen;
 using System.Net;
+using System.Globalization;
+using static GameServer.Endpoint.InboundMessageFields;
 using System.Text;
 using System.Text.Json;
 
@@ -7,13 +9,17 @@ namespace GameServer.Endpoint;
 
 public sealed class HttpListenerEndpointAdapter : IDisposable
 {
+    private const int MaximumConcurrentRequests = 256;
     private const int MaximumPortNumber = 65535;
     private const string HealthStatusJson = """{"status":"running"}""";
     private static readonly JsonSerializerOptions ResponseSerializerOptions = new(JsonSerializerDefaults.Web);
     private readonly IEndpoint _endpoint;
     private readonly HttpListener _listener = new();
     private readonly Dictionary<string, Action<HttpListenerContext>> _methodHandlers;
+    private readonly object _lifecycle = new();
+    private Thread? _acceptLoopThread;
     private int _isStopped;
+    private int _requestsInProgress;
 
     private static readonly FrozenDictionary<EndpointRejectionReason, HttpStatusCode> RejectionStatusCodes =
         new Dictionary<EndpointRejectionReason, HttpStatusCode>
@@ -51,31 +57,38 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
 
     public void Start()
     {
-        _listener.Start();
-        var acceptLoopThread = new Thread(AcceptLoop)
+        lock (_lifecycle)
         {
-            IsBackground = true,
-            Name = $"endpoint-http-{Port}"
-        };
-        acceptLoopThread.Start();
+            ObjectDisposedException.ThrowIf(IsStopped, this);
+            if (_acceptLoopThread is not null)
+            {
+                return;
+            }
+
+            _listener.Start();
+            _acceptLoopThread = new Thread(AcceptLoop)
+            {
+                IsBackground = true,
+                Name = $"endpoint-http-{Port}"
+            };
+            _acceptLoopThread.Start();
+        }
     }
 
     public void Stop()
     {
-        var shouldClose = Interlocked.Exchange(ref _isStopped, 1) == 0;
-        Action closeAction = shouldClose ? CloseListenerSafely : delegate { };
-        closeAction();
-    }
+        Thread? listenerThread;
+        lock (_lifecycle)
+        {
+            if (Interlocked.Exchange(ref _isStopped, 1) == 0)
+            {
+                _listener.Close();
+            }
 
-    private void CloseListenerSafely()
-    {
-        try
-        {
-            _listener.Close();
+            listenerThread = _acceptLoopThread;
         }
-        catch (ObjectDisposedException)
-        {
-        }
+
+        listenerThread?.Join();
     }
 
     public void Dispose()
@@ -90,33 +103,54 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
             try
             {
                 var context = _listener.GetContext();
-                ThreadPool.QueueUserWorkItem(state =>
-                {
-                    var httpContext = (HttpListenerContext)state!;
-                    try
-                    {
-                        HandleRequest(httpContext);
-                    }
-                    catch (Exception)
-                    {
-                        try
-                        {
-                            httpContext.Response.StatusCode = (int)HttpStatusCode.InternalServerError;
-                            httpContext.Response.Close();
-                        }
-                        catch
-                        {
-                        }
-                    }
-                }, context);
+                ScheduleRequest(context);
             }
-            catch (HttpListenerException)
-            {
-            }
-            catch (ObjectDisposedException)
+            catch (Exception exception) when (IsStopped && exception is HttpListenerException or ObjectDisposedException)
             {
                 return;
             }
+            catch (Exception exception)
+            {
+                global::Game.OperationFailures.Record("http.accept", exception);
+                return;
+            }
+        }
+    }
+
+    private void ScheduleRequest(HttpListenerContext context)
+    {
+        if (Interlocked.Increment(ref _requestsInProgress) <= MaximumConcurrentRequests
+            && ThreadPool.QueueUserWorkItem(HandleProtectedRequest, context, preferLocal: false))
+        {
+            return;
+        }
+
+        Interlocked.Decrement(ref _requestsInProgress);
+        WriteRejection(context, EndpointRejectionReason.ServerUnavailable);
+    }
+
+    private void HandleProtectedRequest(HttpListenerContext context)
+    {
+        try
+        {
+            HandleRequest(context);
+        }
+        catch (PayloadTooLargeException)
+        {
+            WriteRejection(context, EndpointRejectionReason.PayloadTooLarge);
+        }
+        catch (Exception exception) when (exception is JsonException or FormatException or OverflowException)
+        {
+            WriteRejection(context, EndpointRejectionReason.MalformedMessage);
+        }
+        catch (Exception exception)
+        {
+            global::Game.OperationFailures.Record("http.request", exception);
+            WriteJsonResponse(context, HttpStatusCode.InternalServerError, "{}");
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _requestsInProgress);
         }
     }
 
@@ -134,56 +168,41 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
     private void HandleGetRequest(HttpListenerContext context)
     {
         var query = context.Request.QueryString;
-        var hasCommandParam = !string.IsNullOrEmpty(query["command"]) || !string.IsNullOrEmpty(query["id"]);
+        var hasCommandParam = query[CommandNameFieldName] is not null || query[GameIdFieldName] is not null
+            || query[RoutingKeyFieldName] is not null || query[CommandArgumentsFieldName] is not null
+            || query[AuthTokenFieldName] is not null;
 
-        var getRoute = hasCommandParam
-            ? HandleGetWithQueryParameters
-            : (context.Request.HasEntityBody ? (Action<HttpListenerContext>)HandleGetWithEntityBody : HandleGetHealthStatus);
+        if (hasCommandParam)
+        {
+            HandleGetWithQueryParameters(context);
+            return;
+        }
 
-        getRoute(context);
+        if (context.Request.HasEntityBody)
+        {
+            HandleAcceptRequest(context);
+            return;
+        }
+
+        HandleGetHealthStatus(context);
     }
 
     private void HandleGetWithQueryParameters(HttpListenerContext context)
     {
         var query = context.Request.QueryString;
-        var key = int.TryParse(query["key"], out var parsedKey) ? parsedKey : 0;
-        var id = query["id"] ?? string.Empty;
-        var token = query["token"] ?? string.Empty;
-        var command = query["command"] ?? string.Empty;
-        var rawArguments = query["args"] ?? "{}";
-
-        var payloadDict = new Dictionary<string, object>
+        var rawKey = query[RoutingKeyFieldName];
+        var key = rawKey is null ? 0 : int.Parse(rawKey, NumberStyles.Integer, CultureInfo.InvariantCulture);
+        using var argumentsDocument = JsonDocument.Parse(query[CommandArgumentsFieldName] ?? "{}");
+        var payload = new Dictionary<string, object>
         {
-            ["key"] = key,
-            ["id"] = id,
-            ["command"] = command,
-            ["token"] = token
+            [RoutingKeyFieldName] = key,
+            [GameIdFieldName] = query[GameIdFieldName] ?? string.Empty,
+            [CommandNameFieldName] = query[CommandNameFieldName] ?? string.Empty,
+            [AuthTokenFieldName] = query[AuthTokenFieldName] ?? string.Empty,
+            [CommandArgumentsFieldName] = argumentsDocument.RootElement
         };
 
-        try
-        {
-            using var argumentsDocument = JsonDocument.Parse(rawArguments);
-            payloadDict["args"] = argumentsDocument.RootElement.Clone();
-        }
-        catch
-        {
-        }
-
-        var requestPayload = JsonSerializer.Serialize(payloadDict);
-        ProcessAndRespond(context, requestPayload);
-    }
-
-    private void HandleGetWithEntityBody(HttpListenerContext context)
-    {
-        using var bodyReader = new StreamReader(context.Request.InputStream, Encoding.UTF8);
-        var body = bodyReader.ReadToEnd();
-        var isValidJson = !string.IsNullOrWhiteSpace(body) && body.TrimStart().StartsWith("{");
-
-        Action<HttpListenerContext> action = isValidJson
-            ? httpContext => ProcessAndRespond(httpContext, body)
-            : HandleGetHealthStatus;
-
-        action(context);
+        ProcessAndRespond(context, JsonSerializer.Serialize(payload));
     }
 
     private static void HandleGetHealthStatus(HttpListenerContext context)
@@ -193,21 +212,45 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
 
     private void HandleAcceptRequest(HttpListenerContext context)
     {
-        using var bodyReader = new StreamReader(context.Request.InputStream, Encoding.UTF8);
-        var requestPayload = bodyReader.ReadToEnd();
-        ProcessAndRespond(context, requestPayload);
+        using var stream = context.Request.InputStream;
+        using var body = new MemoryStream();
+        var remaining = InboundMessageParser.MaxPayloadLengthBytes + 1;
+        Span<byte> buffer = stackalloc byte[4096];
+        while (remaining > 0)
+        {
+            var bytesRead = stream.Read(buffer[..Math.Min(buffer.Length, remaining)]);
+            if (bytesRead == 0)
+            {
+                break;
+            }
+
+            body.Write(buffer[..bytesRead]);
+            remaining -= bytesRead;
+        }
+
+        if (remaining == 0)
+        {
+            throw new PayloadTooLargeException("Request body exceeds the accepted byte limit.", nameof(context));
+        }
+
+        body.Position = 0;
+        using var reader = new StreamReader(body, Encoding.UTF8);
+        ProcessAndRespond(context, reader.ReadToEnd());
     }
 
-    private void ProcessAndRespond(HttpListenerContext context, string requestPayload)
-    {
-        var endpointResponse = _endpoint.Accept(requestPayload);
-        var responseStatusCode = endpointResponse.Accepted
-            ? HttpStatusCode.OK
-            : RejectionStatusCodes.GetValueOrDefault(
-                endpointResponse.RejectionReason!.Value,
-                HttpStatusCode.UnprocessableEntity);
+    private void ProcessAndRespond(HttpListenerContext context, string requestPayload) =>
+        WriteEndpointResponse(context, _endpoint.Accept(requestPayload));
 
-        WriteJsonResponse(context, responseStatusCode, JsonSerializer.Serialize(endpointResponse, ResponseSerializerOptions));
+    private static void WriteRejection(HttpListenerContext context, EndpointRejectionReason reason) =>
+        WriteEndpointResponse(context, new EndpointResponse(false, 0, reason));
+
+    private static void WriteEndpointResponse(HttpListenerContext context, EndpointResponse response)
+    {
+        var status = response.RejectionReason is { } reason
+            ? RejectionStatusCodes.GetValueOrDefault(reason, HttpStatusCode.UnprocessableEntity)
+            : HttpStatusCode.OK;
+
+        WriteJsonResponse(context, status, JsonSerializer.Serialize(response, ResponseSerializerOptions));
     }
 
     private static void WriteJsonResponse(HttpListenerContext context, HttpStatusCode statusCode, string jsonResponse)
@@ -221,8 +264,9 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
             context.Response.OutputStream.Write(responseBytes, 0, responseBytes.Length);
             context.Response.OutputStream.Flush();
         }
-        catch (Exception)
+        catch (Exception exception)
         {
+            global::Game.OperationFailures.Record("http.response.write", exception);
         }
         finally
         {
@@ -230,8 +274,9 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
             {
                 context.Response.Close();
             }
-            catch
+            catch (Exception exception)
             {
+                global::Game.OperationFailures.Record("http.response.close", exception);
             }
         }
     }

@@ -19,6 +19,28 @@ public class CommandRateLimiterTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new CommandRateLimiter(4, -0.1));
     }
 
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    public void Constructor_RejectsNonFiniteValues(double nonFinite)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new CommandRateLimiter(nonFinite, 1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new CommandRateLimiter(1, nonFinite));
+    }
+
+    [Fact]
+    public void TryAdmit_DoesNotRefillTheSameIntervalAfterTimeMovesBackwards()
+    {
+        var limiter = new CommandRateLimiter(1, 1);
+        Assert.True(limiter.TryAdmit("game-1", TestTimestamp));
+        Assert.True(limiter.TryAdmit("game-1", TestTimestamp.AddSeconds(1)));
+
+        Assert.False(limiter.TryAdmit("game-1", TestTimestamp));
+        Assert.False(limiter.TryAdmit("game-1", TestTimestamp.AddSeconds(1)));
+        Assert.True(limiter.TryAdmit("game-1", TestTimestamp.AddSeconds(2)));
+    }
+
     [Fact]
     public void TryAdmit_ReturnsTrue_WhileBucketHasTokens()
     {
@@ -107,7 +129,7 @@ public class CommandRateLimiterTests
             try
             {
                 var gameId = $"game-{threadIndex % 4}";
-                for (var i = 0; i < callsPerThread; i++)
+                foreach (var i in Enumerable.Range(0, callsPerThread))
                 {
                     if (limiter.TryAdmit(gameId, TestTimestamp.AddMilliseconds(i)))
                     {

@@ -1,11 +1,6 @@
 namespace Game.Tests.Server.Workers;
 
-using Game.Commands;
-using Game.Tests.Server.Messaging;
-using Game.Tests.Server.Resharding;
-using GameServer.Games;
 using GameServer.Messaging;
-using GameServer.Resharding;
 using GameServer.Workers;
 
 public class SecondaryRouterTests
@@ -18,24 +13,18 @@ public class SecondaryRouterTests
         var scheduler = new PriorityRoundRobinScheduler(
             GameWorkerSettings.CreateDefault(),
             new CommandRateLimiter(16, 64),
-            NullGameTerminationObserver.Instance);
-        var supportServices = new GameWorkerSupportServices(
-            new JsonServerSnapshotCodec(),
-            new TestTransitResolver(new Dictionary<int, IMessageQueueWriter<InboundMessage>>()),
-            new RecordingOverflowSink(),
-            new InMemorySnapshotStore());
+            new NullGameTerminationObserver());
 
         var secondaryRouter = new SecondaryRouter(
             scheduler,
             new JsonServerCommandDeserializer(new FixedTimeProvider(TestTimestamp)),
             new DefaultGameFactory(),
-            GameWorkerSettings.CreateDefault(),
-            supportServices);
+            GameWorkerSettings.CreateDefault());
 
         var msg = new InboundMessage(0, "game-sec", "token", ServerCommandNames.CreateItem,
             """{"itemId":"item1","type":"Ship","position":[1,2],"speed":[3,4]}""");
 
-        var routed = secondaryRouter.RouteMessage(msg, isWorkerSealedByTick: false, new Dictionary<string, int>());
+        var routed = secondaryRouter.RouteMessage(msg);
         Assert.True(routed);
 
         var recipient = secondaryRouter.FindRecipient("game-sec");
@@ -54,12 +43,7 @@ public class SecondaryRouterTests
         var scheduler = new PriorityRoundRobinScheduler(
             GameWorkerSettings.CreateDefault(),
             new CommandRateLimiter(16, 64),
-            NullGameTerminationObserver.Instance);
-        var supportServices = new GameWorkerSupportServices(
-            new JsonServerSnapshotCodec(),
-            new TestTransitResolver(new Dictionary<int, IMessageQueueWriter<InboundMessage>>()),
-            new RecordingOverflowSink(),
-            new InMemorySnapshotStore());
+            new NullGameTerminationObserver());
 
         var settings = new GameWorkerSettings(
             commandQuantumPerGameActivation: 1,
@@ -73,33 +57,18 @@ public class SecondaryRouterTests
             scheduler,
             new JsonServerCommandDeserializer(new FixedTimeProvider(TestTimestamp)),
             new DefaultGameFactory(),
-            settings,
-            supportServices);
+            settings);
 
-        router.RouteMessage(new InboundMessage(0, "spammer-1", "token", ServerCommandNames.Resume, "{}"), false, new Dictionary<string, int>());
-        router.RouteMessage(new InboundMessage(0, "spammer-1", "token", ServerCommandNames.Resume, "{}"), false, new Dictionary<string, int>());
+        router.RouteMessage(new InboundMessage(0, "spammer-1", "token", ServerCommandNames.Move, """{"itemId":"ship1"}"""));
+        router.RouteMessage(new InboundMessage(0, "spammer-1", "token", ServerCommandNames.Move, """{"itemId":"ship1"}"""));
 
-        var accepted3 = router.RouteMessage(new InboundMessage(0, "spammer-1", "token", ServerCommandNames.Resume, "{}"), false, new Dictionary<string, int>());
+        var accepted3 = router.RouteMessage(new InboundMessage(0, "spammer-1", "token", ServerCommandNames.Move, """{"itemId":"ship1"}"""));
         Assert.False(accepted3);
         Assert.Null(router.FindRecipient("spammer-1"));
 
-        var acceptedNext = router.RouteMessage(new InboundMessage(0, "spammer-1", "token", ServerCommandNames.Resume, "{}"), false, new Dictionary<string, int>());
+        var acceptedNext = router.RouteMessage(new InboundMessage(0, "spammer-1", "token", ServerCommandNames.Move, """{"itemId":"ship1"}"""));
         Assert.False(acceptedNext);
         Assert.Null(router.FindRecipient("spammer-1"));
         Assert.Equal(0, scheduler.RegisteredGameCount);
     }
-
-    private sealed class TestTransitResolver(IReadOnlyDictionary<int, IMessageQueueWriter<InboundMessage>> writers) : ITransitResolver
-    {
-        public IMessageQueueWriter<InboundMessage> ResolveWriter(int threadId)
-        {
-            if (writers.TryGetValue(threadId, out var writer))
-            {
-                return writer;
-            }
-
-            throw new KeyNotFoundException($"Worker '{threadId}' not found.");
-        }
-    }
 }
-

@@ -1,6 +1,5 @@
 namespace Game.Tests.Server.Workers;
 
-using GameServer.Games.Pipeline;
 using GameServer.Messaging;
 using GameServer.Resharding;
 using GameServer.Workers;
@@ -12,13 +11,13 @@ public class WorkerThreadHostTests
     private static readonly DateTimeOffset TestTimestamp = new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
-    public async Task StartedWorkerThread_ProcessesIncomingMessages_UntilStopIsRequested()
+    public void StartedWorkerThread_ProcessesIncomingMessages_UntilStopIsRequested()
     {
         var inputQueue = new BoundedMessageQueue<InboundMessage>(64);
         var scheduler = new PriorityRoundRobinScheduler(
             GameWorkerSettings.CreateDefault(),
             new CommandRateLimiter(100, 100),
-            NullGameTerminationObserver.Instance);
+            new NullGameTerminationObserver());
         var transitResolver = new FakeTransitResolver(new Dictionary<int, IMessageQueueWriter<InboundMessage>> { [0] = inputQueue });
         var supportServices = new GameWorkerSupportServices(
             new JsonServerSnapshotCodec(),
@@ -32,7 +31,7 @@ public class WorkerThreadHostTests
             new DefaultGameFactory(),
             GameWorkerSettings.CreateDefault(),
             supportServices);
-        var workerHost = new WorkerThreadHost(7, worker, inputQueue, new FixedTimeProvider(TestTimestamp));
+        using var workerHost = new WorkerThreadHost(7, worker, inputQueue, new FixedTimeProvider(TestTimestamp));
 
         workerHost.Start();
         workerHost.MessageWriter.TryWrite(new InboundMessage(
@@ -56,28 +55,27 @@ public class WorkerThreadHostTests
     [Fact]
     public void WorkerThreadHost_WorksWithIGameWorker_Abstraction()
     {
-        var mockWorker = new MockGameWorker();
+        using var cycleExecuted = new ManualResetEventSlim();
+        var mockWorker = new MockGameWorker(cycleExecuted);
         var writer = new RecordingMessageWriter();
-        var host = new WorkerThreadHost(0, mockWorker, writer, TimeProvider.System);
+        using var host = new WorkerThreadHost(0, mockWorker, writer, TimeProvider.System);
 
         Assert.IsAssignableFrom<IWorkerThreadHost>(host);
         host.Start();
-        Thread.Sleep(20);
+        Assert.True(cycleExecuted.Wait(TimeSpan.FromSeconds(2)));
         host.Stop();
         host.Join();
 
-        Assert.True(mockWorker.ExecuteCycleCalled);
     }
 
-    private sealed class MockGameWorker : IGameWorker
+    private sealed class MockGameWorker(ManualResetEventSlim cycleExecuted) : IGameWorker
     {
         public bool IsShutdownCompleted => false;
         public bool HasReadyWork => false;
-        public bool ExecuteCycleCalled { get; private set; }
 
         public WorkerCycleResult ExecuteCycle(DateTimeOffset currentTime)
         {
-            ExecuteCycleCalled = true;
+            cycleExecuted.Set();
             return new WorkerCycleResult(0, 0, 0, 0, []);
         }
 

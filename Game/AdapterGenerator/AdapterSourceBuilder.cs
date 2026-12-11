@@ -1,5 +1,4 @@
 using System.Reflection;
-using System.Text;
 
 namespace Game.AdapterGenerator;
 
@@ -28,16 +27,19 @@ public sealed class AdapterSourceBuilder : IAdapterSourceBuilder
     private static IEnumerable<string> BuildPropertyLines(PropertyInfo property)
     {
         var propertyTypeName = GetFullTypeName(property.PropertyType);
+        var indices = property.GetIndexParameters();
+        var indexedArguments = ParameterArguments(indices);
+        var propertyName = indices.Length == 0 ? property.Name : $"this[{ParameterDefinitions(indices)}]";
         var propertyAccessors = new (bool IsEnabled, string Definition)[]
         {
-            (property.CanRead, $"get => Ioc.Resolve<{propertyTypeName}>(\"Properties.{property.Name}\", item);"),
-            (property.CanWrite, $"set => Ioc.Resolve<ICommand>(\"Properties.{property.Name}.Set\", item, value).Execute();")
+            (property.CanRead, $"get => Ioc.Resolve<{propertyTypeName}>(\"Properties.{property.Name}\", item{indexedArguments});"),
+            (property.CanWrite, $"set => Ioc.Resolve<ICommand>(\"Properties.{property.Name}.Set\", item{indexedArguments}, value).Execute();")
         };
 
         return new[]
             {
                 string.Empty,
-                $"    public {propertyTypeName} {property.Name}",
+                $"    public {propertyTypeName} {propertyName}",
                 "    {"
             }
             .Concat(propertyAccessors
@@ -50,10 +52,8 @@ public sealed class AdapterSourceBuilder : IAdapterSourceBuilder
     {
         var returnTypeName = GetFullTypeName(method.ReturnType);
         var parameters = method.GetParameters();
-        var parameterDefinitions = string.Join(", ", parameters.Select(parameter => $"{GetFullTypeName(parameter.ParameterType)} {parameter.Name}"));
-        var parameterArguments = parameters.Length > 0
-            ? ", " + string.Join(", ", parameters.Select(parameter => parameter.Name))
-            : string.Empty;
+        var parameterDefinitions = ParameterDefinitions(parameters);
+        var parameterArguments = ParameterArguments(parameters);
         var dependencyKey = $"{interfaceType.Name}.{method.Name}";
         var methodBody = method.ReturnType == typeof(void)
             ? $"Ioc.Resolve<ICommand>(\"{dependencyKey}\", item{parameterArguments}).Execute();"
@@ -69,10 +69,17 @@ public sealed class AdapterSourceBuilder : IAdapterSourceBuilder
         };
     }
 
+    private static string ParameterDefinitions(IEnumerable<ParameterInfo> parameters) =>
+        string.Join(", ", parameters.Select(parameter => $"{GetFullTypeName(parameter.ParameterType)} {parameter.Name}"));
+
+    private static string ParameterArguments(ParameterInfo[] parameters) =>
+        parameters.Length == 0 ? string.Empty : ", " + string.Join(", ", parameters.Select(parameter => parameter.Name));
+
     private static IReadOnlyCollection<string> CollectImportedNamespaces(Type interfaceType)
     {
         var referencedNamespaces = GetTypeNamespaces(interfaceType)
-            .Concat(CollectProperties(interfaceType).SelectMany(property => GetTypeNamespaces(property.PropertyType)))
+            .Concat(CollectProperties(interfaceType).SelectMany(property => GetTypeNamespaces(property.PropertyType)
+                .Concat(property.GetIndexParameters().SelectMany(parameter => GetTypeNamespaces(parameter.ParameterType)))))
             .Concat(CollectMethods(interfaceType).SelectMany(method => GetTypeNamespaces(method.ReturnType)))
             .Concat(CollectMethods(interfaceType).SelectMany(method => method.GetParameters().SelectMany(parameter => GetTypeNamespaces(parameter.ParameterType))));
 
@@ -89,7 +96,8 @@ public sealed class AdapterSourceBuilder : IAdapterSourceBuilder
             .Concat(type.GetGenericArguments().SelectMany(GetTypeNamespaces));
 
     private static PropertyInfo[] CollectProperties(Type interfaceType) =>
-        CollectInterfaceMembers(interfaceType, type => type.GetProperties(), property => property.Name);
+        CollectInterfaceMembers(interfaceType, type => type.GetProperties(),
+            property => (property.Name, string.Join(",", property.GetIndexParameters().Select(parameter => parameter.ParameterType.FullName))));
 
     private static MethodInfo[] CollectMethods(Type interfaceType) =>
         CollectInterfaceMembers(
@@ -112,7 +120,7 @@ public sealed class AdapterSourceBuilder : IAdapterSourceBuilder
     {
         return type == typeof(void) ? "void"
             : type.IsGenericType ? FormatGenericTypeName(type)
-            : type.FullName ?? type.Name;
+            : (type.FullName ?? type.Name).Replace('+', '.');
     }
 
     private static string FormatGenericTypeName(Type type)

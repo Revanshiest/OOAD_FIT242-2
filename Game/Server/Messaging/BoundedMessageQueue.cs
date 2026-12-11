@@ -57,18 +57,21 @@ public sealed class BoundedMessageQueue<TMessage> : IMessageQueueWriter<TMessage
 
         lock (_syncLock)
         {
-            var canWrite = _queue.Count < _capacity;
-            _ = canWrite && EnqueueUnderLock(message);
-            return canWrite;
+            if (_queue.Count >= _capacity)
+            {
+                return false;
+            }
+
+            EnqueueUnderLock(message);
+            return true;
         }
     }
 
-    private bool EnqueueUnderLock(TMessage message)
+    private void EnqueueUnderLock(TMessage message)
     {
         _queue.Enqueue(message);
         _tailPointer++;
         Monitor.PulseAll(_syncLock);
-        return true;
     }
 
     public void WriteBlocking(TMessage message)
@@ -82,9 +85,7 @@ public sealed class BoundedMessageQueue<TMessage> : IMessageQueueWriter<TMessage
                 Monitor.Wait(_syncLock);
             }
 
-            _queue.Enqueue(message);
-            _tailPointer++;
-            Monitor.PulseAll(_syncLock);
+            EnqueueUnderLock(message);
         }
     }
 

@@ -1,16 +1,19 @@
+using System.Collections.Concurrent;
 using GameServer.Messaging;
 
 namespace Game.Tests.Server.Messaging;
 
 public sealed class RecordingMessageWriter : IMessageQueueWriter<InboundMessage>
 {
-    public List<InboundMessage> WrittenMessages { get; } = [];
+    private readonly ConcurrentQueue<InboundMessage> _messages = new();
+
+    public IReadOnlyList<InboundMessage> WrittenMessages => _messages.ToArray();
 
     public bool TryWrite(InboundMessage message)
     {
         ArgumentNullException.ThrowIfNull(message);
 
-        WrittenMessages.Add(message);
+        _messages.Enqueue(message);
         return true;
     }
 

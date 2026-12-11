@@ -13,6 +13,14 @@ public sealed class CommandRateLimiter : IGameRateLimiter
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(bucketCapacity, 1, nameof(bucketCapacity));
         ArgumentOutOfRangeException.ThrowIfNegative(tokensRefilledPerSecond, nameof(tokensRefilledPerSecond));
+        if (!double.IsFinite(bucketCapacity))
+        {
+            throw new ArgumentOutOfRangeException(nameof(bucketCapacity), "Capacity must be finite.");
+        }
+        if (!double.IsFinite(tokensRefilledPerSecond))
+        {
+            throw new ArgumentOutOfRangeException(nameof(tokensRefilledPerSecond), "Refill rate must be finite.");
+        }
 
         _bucketCapacity = bucketCapacity;
         _tokensRefilledPerSecond = tokensRefilledPerSecond;
@@ -24,17 +32,24 @@ public sealed class CommandRateLimiter : IGameRateLimiter
 
         lock (_syncLock)
         {
-            var currentState = _bucketsByGameId.GetValueOrDefault(gameId, new TokenBucketState(_bucketCapacity, currentTime));
+            var currentState = _bucketsByGameId.TryGetValue(gameId, out var stored)
+                ? stored
+                : new TokenBucketState(_bucketCapacity, currentTime);
 
-            var elapsedSeconds = Math.Max(0, (currentTime - currentState.LastRefillAt).TotalSeconds);
+            var refillAt = currentTime > currentState.LastRefillAt ? currentTime : currentState.LastRefillAt;
+            var elapsedSeconds = (refillAt - currentState.LastRefillAt).TotalSeconds;
             var availableTokens = Math.Min(
                 _bucketCapacity,
                 currentState.AvailableTokens + elapsedSeconds * _tokensRefilledPerSecond);
 
             var commandAdmitted = availableTokens >= 1;
-            var remainingTokens = availableTokens - Convert.ToDouble(commandAdmitted);
+            var remainingTokens = availableTokens;
+            if (commandAdmitted)
+            {
+                remainingTokens--;
+            }
 
-            _bucketsByGameId[gameId] = new TokenBucketState(remainingTokens, currentTime);
+            _bucketsByGameId[gameId] = new TokenBucketState(remainingTokens, refillAt);
 
             return commandAdmitted;
         }

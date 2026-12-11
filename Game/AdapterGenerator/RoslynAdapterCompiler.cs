@@ -90,7 +90,11 @@ public sealed class RoslynAdapterCompiler : IAdapterCompiler
     private static IEnumerable<Assembly> TryLoadAssembly(AssemblyName name)
     {
         try { return new[] { Assembly.Load(name) }; }
-        catch { return Enumerable.Empty<Assembly>(); }
+        catch (FileNotFoundException exception)
+        {
+            OperationFailures.Record("adapter.reference.load", exception, name.FullName);
+            return Enumerable.Empty<Assembly>();
+        }
     }
 
     private static IEnumerable<string> GetRuntimeReferencePaths()

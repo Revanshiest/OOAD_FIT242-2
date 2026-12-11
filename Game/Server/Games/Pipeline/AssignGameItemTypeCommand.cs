@@ -4,6 +4,6 @@ public sealed class AssignGameItemTypeCommand(IScope scope, GameItemCreationSpec
 {
     public void Execute()
     {
-        scope.GetItem(specification.ItemId).SetProperty(GameItemProperty.DomainType, specification.DomainType);
+        scope.GetItem(specification.ItemId).RequireMutable().SetProperty(GameItemProperty.DomainType, specification.DomainType);
     }
 }

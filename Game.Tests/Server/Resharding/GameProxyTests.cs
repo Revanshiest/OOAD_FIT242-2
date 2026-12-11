@@ -35,7 +35,10 @@ public class GameProxyTests
 
         Assert.True(forwarded);
         Assert.Single(_overflowSink.OverflowedMessages);
-        Assert.Same(secondMessage, _overflowSink.OverflowedMessages[0].Message);
+        var forwardedMessage = _overflowSink.OverflowedMessages[0].Message;
+        Assert.Equal(secondMessage.GameId, forwardedMessage.GameId);
+        Assert.Equal(secondMessage.CommandName, forwardedMessage.CommandName);
+        Assert.Equal(secondMessage.CommandArguments, forwardedMessage.CommandArguments);
         Assert.Same(boundedTarget, _overflowSink.OverflowedMessages[0].TargetWriter);
     }
 

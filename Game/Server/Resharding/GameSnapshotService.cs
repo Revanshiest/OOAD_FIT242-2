@@ -1,251 +1,224 @@
-using System.Collections.Concurrent;
-using System.Text;
-using System.Text.Json;
-using Vector = global::Game.Vector;
-using Angle = global::Game.Angle;
-using Game.Commands;
-using GameServer.Games;
-using GameServer.Games.Pipeline;
-using GameServer.Messaging;
-using GameServer.Workers;
 namespace GameServer.Resharding;
 
+using System.Text;
+using System.Text.Json;
+using GameServer.Games;
+using GameServer.Workers;
 using Game = GameServer.Games.Game;
+using Vector = global::Game.Vector;
+using Angle = global::Game.Angle;
 
-public sealed class GameSnapshotService : IGameSnapshotService
+public sealed class GameSnapshotService : IGameSnapshotService, IGameSnapshotMerger
 {
-    private static readonly ConcurrentDictionary<Type, Action<Utf8JsonWriter, object>> ValueWriters = new()
+    private readonly CommandSnapshotRegistry _commands;
+    private readonly IGameScopeFactory _scopeFactory;
+    private readonly SnapshotPropertyRegistry _properties = new();
+
+    public GameSnapshotService(
+        CommandSnapshotRegistry? commands = null,
+        IGameScopeFactory? scopeFactory = null)
     {
-        [typeof(int)] = (writer, targetObject) => writer.WriteNumberValue((int)targetObject),
-        [typeof(long)] = (writer, targetObject) => writer.WriteNumberValue((long)targetObject),
-        [typeof(double)] = (writer, targetObject) => writer.WriteNumberValue((double)targetObject),
-        [typeof(string)] = (writer, targetObject) => writer.WriteStringValue((string)targetObject),
-        [typeof(bool)] = (writer, targetObject) =>
-        {
-            writer.WriteStartObject();
-            writer.WriteString("__type", "bool");
-            writer.WriteBoolean("val", (bool)targetObject);
-            writer.WriteEndObject();
-        },
-        [typeof(Vector)] = (writer, targetObject) =>
-        {
-            writer.WriteStartArray();
-            foreach (var coordinate in ((Vector)targetObject).Coordinates)
-            {
-                writer.WriteNumberValue(coordinate);
-            }
-            writer.WriteEndArray();
-        },
-        [typeof(Angle)] = (writer, targetObject) =>
-        {
-            writer.WriteStartObject();
-            writer.WriteNumber("__angleNumerator", ((Angle)targetObject).Numerator);
-            writer.WriteEndObject();
-        }
-    };
-
-    private static readonly ConcurrentDictionary<JsonValueKind, Func<JsonElement, object>> ValueRestorers = new()
-    {
-        [JsonValueKind.Array] = element => new Vector(element.EnumerateArray().Select(coordinate => coordinate.GetInt32()).ToArray()),
-        [JsonValueKind.Object] = RestoreObjectProperty,
-        [JsonValueKind.String] = element => element.GetString() ?? throw new ArgumentException("Snapshot string property must not be null."),
-        [JsonValueKind.Number] = RestoreNumberProperty
-    };
-
-    private static readonly List<(Func<JsonElement, bool> Predicate, Func<JsonElement, object> Factory)> ObjectRules =
-    [
-        (element => element.TryGetProperty("__angleNumerator", out _), element => new Angle(element.GetProperty("__angleNumerator").GetInt32())),
-        (element => element.TryGetProperty("__type", out var typeProperty) && typeProperty.GetString() == "bool", element => element.GetProperty("val").GetBoolean())
-    ];
-
-    private static readonly Func<JsonElement, (bool Success, object Value)>[] NumberParsers =
-    [
-        element => (element.TryGetInt32(out var intValue), intValue),
-        element => (element.TryGetInt64(out var longValue), longValue),
-        element => (true, element.GetDouble())
-    ];
-
-    private static readonly Action<Utf8JsonWriter, object> DefaultStringWriter =
-        (writer, propertyValue) => writer.WriteStringValue(propertyValue.ToString());
-
-    private static readonly Dictionary<string, Func<JsonElement, Game, IScope, ICommand>> SnapshotCommandFactories = new()
-    {
-        [ServerCommandNames.Move] = (root, _, scope) =>
-            new MoveGameItemCommand(scope, root.GetProperty("itemId").GetString()!),
-        [ServerCommandNames.CreateItem] = RestoreCreateItemCommand,
-        [ServerCommandNames.Suspend] = (root, game, _) => RestoreSuspendCommand(root, game)
-    };
-
-    public static void RegisterValueWriter<T>(Action<Utf8JsonWriter, T> customWriter)
-    {
-        ValueWriters[typeof(T)] = (writer, targetObject) => customWriter(writer, (T)targetObject);
+        _commands = commands ?? new CommandSnapshotRegistry();
+        _scopeFactory = scopeFactory ?? new DefaultGameScopeFactory();
     }
 
-    public static void RegisterObjectRestorer(Func<JsonElement, bool> predicate, Func<JsonElement, object> factory)
-    {
-        ObjectRules.Insert(0, (predicate, factory));
-    }
+    public void RegisterProperty<T>(string name, Action<Utf8JsonWriter, T> write, Func<JsonElement, T> read)
+        where T : notnull =>
+        _properties.Register(name, write, read);
 
     public GameSnapshot CaptureSnapshot(Game game)
     {
         ArgumentNullException.ThrowIfNull(game);
 
-        var itemSnapshots = new List<GameObjectSnapshot>();
-        foreach (var itemId in game.Scope.ItemIds)
-        {
-            var item = game.Scope.GetItem(itemId);
-            itemSnapshots.Add(new GameObjectSnapshot(itemId, SerializeItemProperties(item)));
-        }
-
-        var queuedCommands = game.CommandQueue.GetUnprocessedCommandsSnapshot();
-
-        return new GameSnapshot(game.GameId, game.Priority, itemSnapshots, queuedCommands);
+        var items = game.Scope.ItemIds.Select(itemId =>
+            new GameObjectSnapshot(itemId, SerializeProperties(game.Scope.GetItem(itemId)))).ToArray();
+        var commands = game.CommandQueue.CaptureCommands(_commands);
+        return new GameSnapshot(game.GameId, game.Priority, items, commands, game.AwaitingSince);
     }
 
     public Game RestoreGame(GameSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-
-        var restoredScope = new Scope();
-
-        foreach (var itemSnapshot in snapshot.Items)
-        {
-            restoredScope.Register(itemSnapshot.ItemId, RestoreItem(itemSnapshot));
-        }
-
-        var restoredGame = new Game(snapshot.GameId, snapshot.Priority, restoredScope);
-
-        foreach (var commandDescriptor in snapshot.QueuedCommands ?? [])
-        {
-            var command = RestoreCommand(commandDescriptor, restoredGame, restoredScope);
-            restoredGame.CommandQueue.Enqueue(command);
-        }
-
-        return restoredGame;
+        var game = new Game(snapshot.GameId, snapshot.Priority, _scopeFactory.Create());
+        MergeInto(game, snapshot);
+        return game;
     }
 
-    public static ICommand RestoreCommand(string descriptor, Game targetGame, IScope targetScope)
+    public void MergeInto(Game game, GameSnapshot snapshot)
     {
-        return !string.IsNullOrWhiteSpace(descriptor) && descriptor.StartsWith("{")
-            ? ParseJsonCommand(descriptor, targetGame, targetScope)
-            : new EmptyCommand();
-    }
+        ArgumentNullException.ThrowIfNull(game);
+        ArgumentNullException.ThrowIfNull(snapshot);
+        using var executionScope = GameExecutionScope.Enter(game.Scope.IocScope);
 
-    private static ICommand RestoreSuspendCommand(JsonElement root, Game game)
-    {
-        var command = new SuspendGameCommand(game, TimeProvider.System);
-        if (root.TryGetProperty("resumeRequested", out var resumeRequested) && resumeRequested.ValueKind == JsonValueKind.True)
-        {
-            command.TryRequestResume();
-        }
-
-        return command;
-    }
-
-    private static ICommand ParseJsonCommand(string descriptor, Game targetGame, IScope targetScope)
-    {
+        var addedItems = new List<string>();
         try
         {
-            using var jsonDocument = JsonDocument.Parse(descriptor);
-            var root = jsonDocument.RootElement;
-            var commandName = root.TryGetProperty("command", out var commandProperty) ? commandProperty.GetString() : null;
+            foreach (var item in snapshot.Items)
+            {
+                if (game.Scope.Contains(item.ItemId))
+                {
+                    continue;
+                }
 
-            return commandName != null && SnapshotCommandFactories.TryGetValue(commandName, out var factory)
-                ? factory(root, targetGame, targetScope)
-                : new EmptyCommand();
+                game.Scope.Register(item.ItemId, RestoreItem(item));
+                addedItems.Add(item.ItemId);
+            }
+
+            var commands = (snapshot.QueuedCommands ?? [])
+                .Select(descriptor => _commands.Restore(descriptor, game, game.Scope))
+                .ToArray();
+            game.CommandQueue.EnqueueRestoredCommands(commands);
         }
         catch
         {
-            return new EmptyCommand();
+            foreach (var itemId in addedItems)
+            {
+                game.Scope.Unregister(itemId);
+            }
+
+            throw;
+        }
+
+        if (snapshot.AwaitingSince is { } awaitingSince)
+        {
+            game.SuspendForExternalEvent(awaitingSince);
         }
     }
 
-    private static ICommand RestoreCreateItemCommand(JsonElement root, Game _, IScope targetScope)
+    private string SerializeProperties(IReadOnlyGameItem item)
     {
-        var itemId = root.GetProperty("itemId").GetString()!;
-        var type = root.GetProperty("type").GetString()!;
-
-        var positionArray = root.TryGetProperty("position", out var positionElement) && positionElement.ValueKind == JsonValueKind.Array
-            ? positionElement.EnumerateArray().Select(coordinate => coordinate.GetInt32()).ToArray()
-            : [0, 0];
-
-        var speedArray = root.TryGetProperty("speed", out var speedElement) && speedElement.ValueKind == JsonValueKind.Array
-            ? speedElement.EnumerateArray().Select(coordinate => coordinate.GetInt32()).ToArray()
-            : [0, 0];
-
-        var specification = new GameItemCreationSpecification(
-            itemId,
-            type,
-            new Vector(positionArray),
-            new Vector(speedArray));
-
-        return new CreateGameItemPipeline(targetScope, specification).Build();
-    }
-
-    public static string SerializeItemProperties(IGameItem gameItem)
-    {
-        ArgumentNullException.ThrowIfNull(gameItem);
-
-        using var propertiesStream = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(propertiesStream))
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
         {
             writer.WriteStartObject();
-
-            foreach (var propertyName in gameItem.PropertyNames)
+            foreach (var propertyName in item.PropertyNames)
             {
                 writer.WritePropertyName(propertyName);
-                WritePropertyValue(writer, gameItem.GetProperty(propertyName));
+                _properties.Write(writer, item.GetProperty(propertyName));
             }
 
             writer.WriteEndObject();
         }
 
-        return Encoding.UTF8.GetString(propertiesStream.ToArray());
+        return Encoding.UTF8.GetString(stream.GetBuffer().AsSpan(0, checked((int)stream.Length)));
     }
 
-    public static void WritePropertyValue(Utf8JsonWriter writer, object propertyValue)
+    private GameItem RestoreItem(GameObjectSnapshot snapshot)
     {
-        var writeAction = ValueWriters.GetValueOrDefault(propertyValue.GetType(), DefaultStringWriter);
-        writeAction(writer, propertyValue);
-    }
-
-    public static GameItem RestoreItem(GameObjectSnapshot itemSnapshot)
-    {
-        ArgumentNullException.ThrowIfNull(itemSnapshot);
-
-        var restoredItem = new GameItem();
-
-        using var propertiesDocument = JsonDocument.Parse(itemSnapshot.SerializedProperties);
-
-        foreach (var property in propertiesDocument.RootElement.EnumerateObject())
+        using var document = JsonDocument.Parse(snapshot.SerializedProperties);
+        var item = new GameItem();
+        foreach (var property in document.RootElement.EnumerateObject())
         {
-            restoredItem.SetProperty(property.Name, RestorePropertyValue(property.Value));
+            item.SetProperty(property.Name, _properties.Read(property.Value));
+        }
+        return item;
+    }
+
+    private sealed class SnapshotPropertyRegistry
+    {
+        private const string TypeField = "__type";
+        private const string ValueField = "val";
+        private const string AngleField = "__angleNumerator";
+        private readonly object _sync = new();
+        private readonly Dictionary<Type, Action<Utf8JsonWriter, object>> _writers = new()
+        {
+            [typeof(int)] = (writer, value) => writer.WriteNumberValue((int)value),
+            [typeof(string)] = (writer, value) => writer.WriteStringValue((string)value),
+            [typeof(Vector)] = (writer, value) => JsonSerializer.Serialize(writer, ((Vector)value).Coordinates),
+            [typeof(Angle)] = (writer, value) =>
+            {
+                writer.WriteStartObject();
+                writer.WriteNumber(AngleField, ((Angle)value).Numerator);
+                writer.WriteEndObject();
+            }
+        };
+        private readonly Dictionary<string, Func<JsonElement, object>> _readers = new(StringComparer.Ordinal);
+
+        public SnapshotPropertyRegistry()
+        {
+            Register<long>("long", (writer, value) => writer.WriteNumberValue(value), element => element.GetInt64());
+            Register<double>("double", (writer, value) => writer.WriteNumberValue(value), element => element.GetDouble());
+            Register<bool>("bool", (writer, value) => writer.WriteBooleanValue(value), element => element.GetBoolean());
         }
 
-        return restoredItem;
-    }
+        public void Register<T>(string name, Action<Utf8JsonWriter, T> write, Func<JsonElement, T> read)
+            where T : notnull
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(name);
+            ArgumentNullException.ThrowIfNull(write);
+            ArgumentNullException.ThrowIfNull(read);
 
-    public static object RestorePropertyValue(JsonElement propertyValue)
-    {
-        return ValueRestorers.TryGetValue(propertyValue.ValueKind, out var restorer)
-            ? restorer(propertyValue)
-            : throw new ArgumentException($"Snapshot property kind '{propertyValue.ValueKind}' is not supported.");
-    }
+            lock (_sync)
+            {
+                if (_writers.ContainsKey(typeof(T)) || _readers.ContainsKey(name))
+                {
+                    throw new InvalidOperationException($"Snapshot property is already registered: name={name}, type={typeof(T)}.");
+                }
 
-    private static object RestoreObjectProperty(JsonElement element)
-    {
-        var matchedRule = ObjectRules.FirstOrDefault(rule => rule.Predicate(element));
+                _writers.Add(typeof(T), (writer, value) =>
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString(TypeField, name);
+                    writer.WritePropertyName(ValueField);
+                    write(writer, (T)value);
+                    writer.WriteEndObject();
+                });
+                _readers.Add(name, element => read(element));
+            }
+        }
 
-        return matchedRule != default
-            ? matchedRule.Factory(element)
-            : element.GetRawText();
-    }
+        public void Write(Utf8JsonWriter writer, object value)
+        {
+            Action<Utf8JsonWriter, object> write;
+            lock (_sync)
+            {
+                write = _writers.GetValueOrDefault(value.GetType())
+                    ?? throw new InvalidOperationException($"Snapshot property writer is missing: type={value.GetType().FullName}.");
+            }
 
-    private static object RestoreNumberProperty(JsonElement element)
-    {
-        return NumberParsers
-            .Select(parser => parser(element))
-            .First(result => result.Success)
-            .Value;
+            write(writer, value);
+        }
+
+        public object Read(JsonElement element) => element.ValueKind switch
+        {
+            JsonValueKind.Array => new Vector(element.EnumerateArray().Select(value => value.GetInt32()).ToArray()),
+            JsonValueKind.Object => ReadObject(element),
+            JsonValueKind.String => element.GetString() ?? throw new JsonException("Snapshot property string must not be null."),
+            JsonValueKind.Number => ReadLegacyNumber(element),
+            _ => throw new JsonException($"Snapshot property kind is unsupported: kind={element.ValueKind}.")
+        };
+
+        private object ReadObject(JsonElement element)
+        {
+            if (element.TryGetProperty(AngleField, out var numerator))
+            {
+                return new Angle(numerator.GetInt32());
+            }
+
+            var typeName = element.GetProperty(TypeField).GetString() ?? throw new JsonException("Snapshot property type is required.");
+            Func<JsonElement, object> read;
+            lock (_sync)
+            {
+                read = _readers.GetValueOrDefault(typeName)
+                    ?? throw new JsonException($"Snapshot property reader is missing: type={typeName}.");
+            }
+
+            return read(element.GetProperty(ValueField).Clone());
+        }
+
+        private static object ReadLegacyNumber(JsonElement value)
+        {
+            if (value.TryGetInt32(out var integer))
+            {
+                return integer;
+            }
+
+            if (value.TryGetInt64(out var longInteger))
+            {
+                return longInteger;
+            }
+
+            return value.GetDouble();
+        }
     }
 }

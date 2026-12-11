@@ -24,6 +24,7 @@ public sealed class CommandMetadata
 
     private static string SanitizeFullName(Type type)
     {
-        return (type.FullName ?? type.Name).Replace(".", "_");
+        return new string((type.FullName ?? type.Name)
+            .Select(character => char.IsLetterOrDigit(character) ? character : '_').ToArray());
     }
 }

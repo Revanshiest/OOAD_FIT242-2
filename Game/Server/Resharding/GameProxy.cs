@@ -2,20 +2,10 @@ namespace GameServer.Resharding;
 
 using GameServer.Messaging;
 
-public interface ITransitOverflowSink
+public sealed class GameProxy : IExpiringGameRecipient
 {
-    void Overflow(InboundMessage message, IMessageQueueWriter<InboundMessage> targetWriter);
-}
+    private static readonly TimeSpan Retention = TimeSpan.FromSeconds(5);
 
-public interface ITransitResolver
-{
-    IMessageQueueWriter<InboundMessage> ResolveWriter(int threadId);
-}
-
-public sealed record TransitEnvelope(InboundMessage Message, IMessageQueueWriter<InboundMessage> TargetWriter);
-
-public sealed class GameProxy : IGameRecipient
-{
     private readonly string _gameId;
     private readonly IMessageQueueWriter<InboundMessage> _targetWriter;
     private readonly ITransitOverflowSink _overflowSink;
@@ -27,9 +17,7 @@ public sealed class GameProxy : IGameRecipient
         ITransitOverflowSink overflowSink,
         DateTimeOffset createdAt = default)
     {
-        _ = !string.IsNullOrWhiteSpace(gameId)
-            ? 0
-            : throw new ArgumentException("Game ID cannot be null or whitespace.", nameof(gameId));
+        global::Game.ArgumentValidation.RequireNonBlank(gameId, "Game ID cannot be null or whitespace.");
         ArgumentNullException.ThrowIfNull(targetWriter);
         ArgumentNullException.ThrowIfNull(overflowSink);
 
@@ -45,19 +33,15 @@ public sealed class GameProxy : IGameRecipient
 
     public TimeSpan Age(DateTimeOffset currentTime) => currentTime - _createdAt;
 
+    public bool HasExpired(DateTimeOffset currentTime) => Age(currentTime) > Retention;
+
+    bool IGameRecipient.RouteMessage(InboundMessage message, Func<bool> deliverLocally) => Forward(message);
+
     public bool Forward(InboundMessage message)
     {
         ArgumentNullException.ThrowIfNull(message);
 
-        var written = _targetWriter.TryWrite(message);
-        _ = !written && Overflow(message);
-
-        return true;
-    }
-
-    private bool Overflow(InboundMessage message)
-    {
-        _overflowSink.Overflow(message, _targetWriter);
+        _overflowSink.Deliver(message with { IsForwardedFromMigration = true }, _targetWriter);
         return true;
     }
 }

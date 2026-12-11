@@ -1,6 +1,5 @@
 using GameServer.Endpoint;
 using GameServer.Messaging;
-using Game.Tests.Server;
 
 namespace Game.Tests.Server.Endpoints;
 
@@ -22,7 +21,7 @@ public class HmacMessageAuthenticatorTests
         var authenticator = new HmacMessageAuthenticator(SigningSecret, _timeProvider);
         var message = CreateMessage(authenticator.Sign(CreateMessage()));
 
-        Assert.True(authenticator.IsAuthenticated(message));
+        Assert.True(authenticator.TryAuthenticate(message));
     }
 
     [Fact]
@@ -32,7 +31,7 @@ public class HmacMessageAuthenticatorTests
         var signedMessage = CreateMessage(authenticator.Sign(CreateMessage()));
         var tamperedMessage = signedMessage with { CommandArguments = """{"itemId":"hacked"}""" };
 
-        Assert.False(authenticator.IsAuthenticated(tamperedMessage));
+        Assert.False(authenticator.TryAuthenticate(tamperedMessage));
     }
 
     [Fact]
@@ -42,7 +41,7 @@ public class HmacMessageAuthenticatorTests
         var verifyingAuthenticator = new HmacMessageAuthenticator("secret-b", _timeProvider);
         var message = CreateMessage(signingAuthenticator.Sign(CreateMessage()));
 
-        Assert.False(verifyingAuthenticator.IsAuthenticated(message));
+        Assert.False(verifyingAuthenticator.TryAuthenticate(message));
     }
 
     [Fact]
@@ -52,7 +51,7 @@ public class HmacMessageAuthenticatorTests
         var signedMessage = CreateMessage(authenticator.Sign(CreateMessage()));
         var reroutedMessage = signedMessage with { RoutingKey = 4 };
 
-        Assert.False(authenticator.IsAuthenticated(reroutedMessage));
+        Assert.False(authenticator.TryAuthenticate(reroutedMessage));
     }
 
     [Theory]
@@ -65,7 +64,7 @@ public class HmacMessageAuthenticatorTests
     {
         var authenticator = new HmacMessageAuthenticator(SigningSecret, _timeProvider);
 
-        Assert.False(authenticator.IsAuthenticated(CreateMessage(authToken)));
+        Assert.False(authenticator.TryAuthenticate(CreateMessage(authToken)));
     }
 
     [Fact]
@@ -75,7 +74,7 @@ public class HmacMessageAuthenticatorTests
         var boundaryMessage = CreateMessage(SignAt(
             TestTimestamp.AddSeconds(-HmacMessageAuthenticator.SignatureTimestampWindowSeconds)));
 
-        Assert.True(authenticator.IsAuthenticated(boundaryMessage));
+        Assert.True(authenticator.TryAuthenticate(boundaryMessage));
     }
 
     [Fact]
@@ -85,7 +84,7 @@ public class HmacMessageAuthenticatorTests
         var expiredMessage = CreateMessage(SignAt(
             TestTimestamp.AddSeconds(-HmacMessageAuthenticator.SignatureTimestampWindowSeconds - 1)));
 
-        Assert.False(authenticator.IsAuthenticated(expiredMessage));
+        Assert.False(authenticator.TryAuthenticate(expiredMessage));
     }
 
     [Fact]
@@ -95,7 +94,7 @@ public class HmacMessageAuthenticatorTests
         var skewedMessage = CreateMessage(SignAt(
             TestTimestamp.AddSeconds(HmacMessageAuthenticator.SignatureTimestampWindowSeconds)));
 
-        Assert.True(authenticator.IsAuthenticated(skewedMessage));
+        Assert.True(authenticator.TryAuthenticate(skewedMessage));
     }
 
     [Fact]
@@ -106,7 +105,7 @@ public class HmacMessageAuthenticatorTests
 
         _timeProvider.Advance(TimeSpan.FromSeconds(HmacMessageAuthenticator.SignatureTimestampWindowSeconds + 1));
 
-        Assert.False(authenticator.IsAuthenticated(message));
+        Assert.False(authenticator.TryAuthenticate(message));
     }
 
     [Fact]
@@ -120,10 +119,10 @@ public class HmacMessageAuthenticatorTests
         Assert.False(string.IsNullOrWhiteSpace(signedToken));
 
         var signedMessage = message with { AuthToken = signedToken };
-        Assert.True(authenticator.IsAuthenticated(signedMessage));
+        Assert.True(authenticator.TryAuthenticate(signedMessage));
 
         var tamperedMessage = signedMessage with { AuthToken = signedToken + "tampered" };
-        Assert.False(authenticator.IsAuthenticated(tamperedMessage));
+        Assert.False(authenticator.TryAuthenticate(tamperedMessage));
     }
 
     [Fact]
@@ -134,8 +133,8 @@ public class HmacMessageAuthenticatorTests
         var token = authenticator.Sign(message);
         var signedMessage = message with { AuthToken = token };
 
-        Assert.True(authenticator.IsAuthenticated(signedMessage));
-        Assert.False(authenticator.IsAuthenticated(signedMessage));
+        Assert.True(authenticator.TryAuthenticate(signedMessage));
+        Assert.False(authenticator.TryAuthenticate(signedMessage));
     }
 
     [Fact]
@@ -145,8 +144,8 @@ public class HmacMessageAuthenticatorTests
         var original = CreateMessage() with { MessageId = "first" };
         var signed = original with { AuthToken = authenticator.Sign(original) };
 
-        Assert.True(authenticator.IsAuthenticated(signed));
-        Assert.False(authenticator.IsAuthenticated(signed with { MessageId = "second" }));
+        Assert.True(authenticator.TryAuthenticate(signed));
+        Assert.False(authenticator.TryAuthenticate(signed with { MessageId = "second" }));
     }
 
     [Fact]
@@ -155,9 +154,9 @@ public class HmacMessageAuthenticatorTests
         var authenticator = new HmacMessageAuthenticator(SigningSecret, _timeProvider);
         var timestamp = unchecked(TestTimestamp.ToUnixTimeSeconds() - long.MinValue);
 
-        Assert.False(authenticator.IsAuthenticated(CreateMessage($"{timestamp}.00")));
-        Assert.False(authenticator.IsAuthenticated(CreateMessage($"{long.MinValue}.00")));
-        Assert.False(authenticator.IsAuthenticated(CreateMessage($"{long.MaxValue}.00")));
+        Assert.False(authenticator.TryAuthenticate(CreateMessage($"{timestamp}.00")));
+        Assert.False(authenticator.TryAuthenticate(CreateMessage($"{long.MinValue}.00")));
+        Assert.False(authenticator.TryAuthenticate(CreateMessage($"{long.MaxValue}.00")));
     }
 
     [Fact]

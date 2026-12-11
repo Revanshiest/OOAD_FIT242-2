@@ -3,13 +3,6 @@ namespace GameServer.Resharding;
 using System.Text.Json;
 using GameServer.Messaging;
 
-public interface IWorkerMessagePoster
-{
-    bool TryPost(int threadId, InboundMessage message);
-}
-
-public sealed record GameMigrationRequest(string GameId, int SourceThreadId, int TargetThreadId);
-
 public sealed class GameMigrationCoordinator : IGameMigrationCoordinator
 {
     private readonly IWorkerMessagePoster _messagePoster;
@@ -36,6 +29,16 @@ public sealed class GameMigrationCoordinator : IGameMigrationCoordinator
     public void BeginThreadMigration(GameMigrationRequest migrationRequest)
     {
         ArgumentNullException.ThrowIfNull(migrationRequest);
+        ArgumentException.ThrowIfNullOrWhiteSpace(migrationRequest.GameId);
+        ArgumentOutOfRangeException.ThrowIfNegative(migrationRequest.SourceThreadId);
+        ArgumentOutOfRangeException.ThrowIfNegative(migrationRequest.TargetThreadId);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(
+            migrationRequest.TargetThreadId, _reshardingTable.ThreadCount);
+        if (migrationRequest.SourceThreadId == migrationRequest.TargetThreadId)
+        {
+            throw new ArgumentException("Migration requires distinct source and target workers.", nameof(migrationRequest));
+        }
+
         var migrateOutArguments = JsonSerializer.Serialize(new
         {
             gameId = migrationRequest.GameId,
@@ -47,13 +50,15 @@ public sealed class GameMigrationCoordinator : IGameMigrationCoordinator
             migrationRequest.GameId,
             "system",
             ServerCommandNames.MigrateOut,
-            migrateOutArguments);
+            migrateOutArguments)
+        {
+            PublishTransferRoute = () => CompleteThreadMigration(migrationRequest.GameId, migrationRequest.TargetThreadId)
+        };
 
-        _ = _messagePoster.TryPost(migrationRequest.SourceThreadId, migrateOutMessage)
-            ? 0
-            : throw new InvalidOperationException($"Source worker '{migrationRequest.SourceThreadId}' rejected the migration request.");
-
-        _reshardingTable.SetRoute(migrationRequest.GameId, migrationRequest.TargetThreadId);
+        if (!_messagePoster.TryPost(migrationRequest.SourceThreadId, migrateOutMessage))
+        {
+            throw new InvalidOperationException($"Source worker '{migrationRequest.SourceThreadId}' rejected the migration request.");
+        }
     }
 
     public void CompleteThreadMigration(string gameId, int targetThreadId)

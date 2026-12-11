@@ -1,4 +1,3 @@
-using Game;
 
 namespace Game.Tests;
 

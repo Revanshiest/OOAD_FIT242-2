@@ -1,5 +1,3 @@
-using Game;
-using GameServer.Games;
 using GameServer.Messaging;
 using GameServer.Resharding;
 using GameServer.Workers;
@@ -9,12 +7,24 @@ namespace Game.Tests.Server.Resharding;
 public class GameMigrationCoordinatorTests
 {
     [Fact]
+    public void BeginThreadMigration_DoesNotPost_WhenTargetIsInvalid()
+    {
+        var routes = new ReshardingTable(1);
+        var messages = new List<(int ThreadId, InboundMessage Message)>();
+        var coordinator = new GameMigrationCoordinator(routes, new RecordingMessagePoster(messages));
+
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            coordinator.BeginThreadMigration(new GameMigrationRequest("game-1", 0, 2)));
+        Assert.Empty(messages);
+    }
+
+    [Fact]
     public void Migration_WhenTargetIsMissing_PreservesSourceGame()
     {
         var now = DateTimeOffset.UtcNow;
         var queue = new BoundedMessageQueue<InboundMessage>(16);
         var settings = GameWorkerSettings.CreateDefault();
-        var scheduler = new PriorityRoundRobinScheduler(settings, new CommandRateLimiter(16, 64), NullGameTerminationObserver.Instance);
+        var scheduler = new PriorityRoundRobinScheduler(settings, new CommandRateLimiter(16, 64), new NullGameTerminationObserver());
         var services = new GameWorkerSupportServices(new JsonServerSnapshotCodec(),
             new TestTransitResolver(new Dictionary<int, IMessageQueueWriter<InboundMessage>>()),
             new RecordingOverflowSink(), new InMemorySnapshotStore());
@@ -32,16 +42,17 @@ public class GameMigrationCoordinatorTests
     }
 
     [Fact]
-    public void BeginThreadMigration_UpdatesReshardingTable_AndPostsMigrateOutToSourceWorker()
+    public void BeginThreadMigration_KeepsSourceRoute_AndPostsMigrateOutToSourceWorker()
     {
         var reshardingTable = new ReshardingTable(2);
         var postedMessages = new List<(int ThreadId, InboundMessage Message)>();
         var messagePoster = new RecordingMessagePoster(postedMessages);
         var migrationCoordinator = new GameMigrationCoordinator(reshardingTable, messagePoster);
+        reshardingTable.SetRoute("game-1", 0);
 
         migrationCoordinator.BeginThreadMigration(new GameMigrationRequest("game-1", 0, 1));
 
-        Assert.Equal(1, reshardingTable.ResolveRoute("game-1"));
+        Assert.Equal(0, reshardingTable.ResolveRoute("game-1"));
         var (postedThreadId, postedMessage) = Assert.Single(postedMessages);
         Assert.Equal(0, postedThreadId);
         Assert.Equal("game-1", postedMessage.GameId);
@@ -62,52 +73,71 @@ public class GameMigrationCoordinatorTests
     }
 
     [Fact]
-    public void Migration_PostTickMessagesOnSourceWorker_AreForwardedToTargetWorker_NotDropped()
+    public void Migration_RetriesRejectedSnapshot_AndDeliversBufferedCommandsThroughAFullTargetQueue()
     {
-        var testTimestamp = new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
-        var sourceInputQueue = new BoundedMessageQueue<InboundMessage>(16);
-        var targetInputQueue = new BoundedMessageQueue<InboundMessage>(16);
-        var transitResolver = new TestTransitResolver(new Dictionary<int, IMessageQueueWriter<InboundMessage>>
+        var now = DateTimeOffset.UnixEpoch;
+        var sourceInput = new BoundedMessageQueue<InboundMessage>(16);
+        var targetInput = new BoundedMessageQueue<InboundMessage>(1);
+        var transit = new TestTransitResolver(new Dictionary<int, IMessageQueueWriter<InboundMessage>> { [1] = targetInput });
+        var snapshotStore = new InMemorySnapshotStore();
+        var sourceServices = new GameWorkerSupportServices(
+            new JsonServerSnapshotCodec(), transit, new RecordingOverflowSink(), snapshotStore);
+        var targetServices = sourceServices with { SnapshotCodec = new RejectFirstSnapshotCodec() };
+        var settings = GameWorkerSettings.CreateDefault();
+        var sourceScheduler = new PriorityRoundRobinScheduler(settings, new PermissiveRateLimiter(), new NullGameTerminationObserver());
+        var targetScheduler = new PriorityRoundRobinScheduler(settings, new PermissiveRateLimiter(), new NullGameTerminationObserver());
+        var source = new GameWorker(sourceInput, sourceScheduler, new JsonServerCommandDeserializer(), new DefaultGameFactory(), settings, sourceServices);
+        var target = new GameWorker(targetInput, targetScheduler, new JsonServerCommandDeserializer(), new DefaultGameFactory(), settings, targetServices);
+
+        Assert.True(sourceInput.TryWrite(new InboundMessage(0, "game-1", "token", ServerCommandNames.CreateItem,
+            """{"itemId":"ship1","type":"Ship","position":[1,2],"speed":[3,4]}""")));
+        source.ExecuteCycle(now);
+
+        Assert.True(sourceInput.TryWrite(new InboundMessage(0, "game-1", "system", ServerCommandNames.MigrateOut,
+            """{"targetThreadId":1}""")));
+        var move = new InboundMessage(0, "game-1", "token", ServerCommandNames.Move, """{"itemId":"ship1"}""");
+        Assert.True(sourceInput.TryWrite(move));
+        Assert.True(sourceInput.TryWrite(move));
+        Assert.Equal(0, source.ExecuteCycle(now).RejectedMessageCount);
+        Assert.Equal(1, target.ExecuteCycle(now).RejectedMessageCount);
+        Assert.NotNull(sourceScheduler.FindGame("game-1"));
+        Assert.Null(targetScheduler.FindGame("game-1"));
+
+        source.ExecuteCycle(now);
+        Assert.Equal(0, target.ExecuteCycle(now).RejectedMessageCount);
+        Assert.NotNull(sourceScheduler.FindGame("game-1"));
+        Assert.True(targetInput.TryWrite(new InboundMessage(1, string.Empty, "system", ServerCommandNames.TickMarker, "{}")));
+        target.ExecuteCycle(now);
+        Assert.True(target.IsShutdownCompleted);
+
+        source.ExecuteCycle(now);
+        Assert.NotNull(sourceScheduler.FindGame("game-1"));
+        Assert.Equal(0, target.ExecuteCycle(now).RejectedMessageCount);
+        source.ExecuteCycle(now);
+        Assert.Null(sourceScheduler.FindGame("game-1"));
+        Assert.Equal(0, target.ExecuteCycle(now).RejectedMessageCount);
+
+        var restored = Assert.Single(snapshotStore.LoadAll());
+        var item = new GameSnapshotService().RestoreGame(restored).Scope.GetItem("ship1");
+        Assert.Equal(new Vector([7, 10]), item.GetProperty("Position"));
+    }
+
+    private sealed class RejectFirstSnapshotCodec : ISnapshotCodec
+    {
+        private readonly JsonServerSnapshotCodec _codec = new();
+        private int _attempts;
+
+        public string Serialize(GameSnapshot snapshot) => _codec.Serialize(snapshot);
+
+        public GameSnapshot Deserialize(string payload)
         {
-            [1] = targetInputQueue
-        });
-        var overflowSink = new RecordingOverflowSink();
-        var supportServices = new GameWorkerSupportServices(
-            new JsonServerSnapshotCodec(),
-            transitResolver,
-            overflowSink,
-            new InMemorySnapshotStore());
+            if (++_attempts == 1)
+            {
+                throw new ArgumentException("Snapshot rejected on first delivery.");
+            }
 
-        var scheduler = new PriorityRoundRobinScheduler(
-            GameWorkerSettings.CreateDefault(),
-            new CommandRateLimiter(16, 64),
-            NullGameTerminationObserver.Instance);
-
-        var worker = new GameWorker(
-            sourceInputQueue,
-            scheduler,
-            new JsonServerCommandDeserializer(new FixedTimeProvider(testTimestamp)),
-            new DefaultGameFactory(),
-            GameWorkerSettings.CreateDefault(),
-            supportServices);
-
-        sourceInputQueue.TryWrite(new InboundMessage(0, "game-1", "token", ServerCommandNames.CreateItem,
-            """{"itemId":"ship1","type":"Ship","position":[1,2],"speed":[3,4]}"""));
-        worker.ExecuteCycle(testTimestamp);
-        Assert.NotNull(scheduler.FindGame("game-1"));
-
-        sourceInputQueue.TryWrite(new InboundMessage(0, "game-1", "system", ServerCommandNames.MigrateOut,
-            """{"targetThreadId":1}"""));
-        sourceInputQueue.TryWrite(new InboundMessage(0, "game-1", "token", ServerCommandNames.Move,
-            """{"itemId":"ship1"}"""));
-
-        var result = worker.ExecuteCycle(testTimestamp.AddSeconds(1));
-
-        Assert.Equal(0, result.RejectedMessageCount);
-        Assert.True(targetInputQueue.PendingCount >= 1);
-        var forwardedMessage = targetInputQueue.ReadBlocking(CancellationToken.None);
-        Assert.Equal("game-1", forwardedMessage.GameId);
-        Assert.Equal(ServerCommandNames.Move, forwardedMessage.CommandName);
+            return _codec.Deserialize(payload);
+        }
     }
 
     [Fact]
@@ -125,7 +155,7 @@ public class GameMigrationCoordinatorTests
         var scheduler = new PriorityRoundRobinScheduler(
             GameWorkerSettings.CreateDefault(),
             new CommandRateLimiter(16, 64),
-            NullGameTerminationObserver.Instance);
+            new NullGameTerminationObserver());
 
         var targetWorker = new GameWorker(
             targetInputQueue,

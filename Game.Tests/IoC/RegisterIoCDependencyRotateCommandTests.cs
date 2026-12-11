@@ -1,17 +1,14 @@
-using Game;
 using Game.IoC;
 using Game.Commands;
 using Moq;
-using Xunit;
 
 namespace Game.Tests;
 
-public class RegisterIoCDependencyRotateCommandTests
+public class RegisterIoCDependencyRotateCommandTests : IDisposable
 {
-    public RegisterIoCDependencyRotateCommandTests()
-    {
-        IoCTestScope.Initialize();
-    }
+    private readonly IoCTestScope _scope = IoCTestScope.Initialize();
+
+    public void Dispose() => _scope.Dispose();
 
     [Fact]
     public void Execute_Should_Throw_When_No_Arguments_Provided()

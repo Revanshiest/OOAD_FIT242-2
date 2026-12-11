@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace GameServer.Workers;
 
 using Game;
-using Game.Commands;
+using global::Game.IoC;
 using GameServer.Games.Pipeline;
 using GameServer.Messaging;
 using Game = GameServer.Games.Game;
@@ -42,8 +42,7 @@ public sealed class JsonServerCommandDeserializer : IServerCommandDeserializer
         {
             [ServerCommandNames.CreateItem] = CreateItemCommandFactory,
             [ServerCommandNames.Move] = MoveCommandFactory,
-            [ServerCommandNames.Suspend] = (arguments, targetGame) => new SuspendGameCommand(targetGame, _timeProvider),
-            [ServerCommandNames.Resume] = (_, _) => new EmptyCommand()
+            [ServerCommandNames.Suspend] = (_, targetGame) => new SuspendGameCommand(targetGame, _timeProvider)
         };
 
         foreach (var customFactory in customFactories ?? Enumerable.Empty<KeyValuePair<string, Func<JsonElement, Game, ICommand>>>())
@@ -66,45 +65,31 @@ public sealed class JsonServerCommandDeserializer : IServerCommandDeserializer
         ArgumentNullException.ThrowIfNull(targetGame);
 
         using var argumentsDocument = JsonDocument.Parse(EffectiveArguments(message.CommandArguments));
+        var arguments = argumentsDocument.RootElement;
 
-        _ = argumentsDocument.RootElement.ValueKind == JsonValueKind.Object
-            ? 0
-            : throw new ArgumentException("Command arguments must be a JSON object.", nameof(message));
+        if (argumentsDocument.RootElement.ValueKind != JsonValueKind.Object)
+        {
+            throw new ArgumentException("Command arguments must be a JSON object.", nameof(message));
+        }
 
         var factory = _commandFactories.GetValueOrDefault(message.CommandName);
         return factory != null
-            ? factory(argumentsDocument.RootElement, targetGame)
-            : ResolveFallbackCommand(message, targetGame, argumentsDocument);
+            ? factory(arguments.Clone(), targetGame)
+            : ResolveFallbackCommand(message, targetGame, arguments.Clone());
     }
 
-    private static ICommand ResolveFallbackCommand(InboundMessage message, Game targetGame, JsonDocument argumentsDocument)
+    private static ICommand ResolveFallbackCommand(InboundMessage message, Game targetGame, JsonElement arguments)
     {
-        try
+        var command = OptionalIocDependency.Resolve<ICommand>($"Server.Commands.{message.CommandName}", arguments, targetGame);
+        if (command is not null)
         {
-            return Ioc.Resolve<ICommand>($"Server.Commands.{message.CommandName}", argumentsDocument.RootElement, targetGame);
-        }
-        catch (ArgumentException)
-        {
-            throw;
-        }
-        catch
-        {
+            return command;
         }
 
-        try
-        {
-            var iocFactory = Ioc.Resolve<Func<JsonElement, Game, ICommand>>($"Server.CommandFactory.{message.CommandName}");
-            return iocFactory(argumentsDocument.RootElement, targetGame);
-        }
-        catch (ArgumentException)
-        {
-            throw;
-        }
-        catch
-        {
-        }
-
-        throw new ArgumentException($"Server command '{message.CommandName}' is not registered.", nameof(message));
+        var factory = OptionalIocDependency.Resolve<Func<JsonElement, Game, ICommand>>($"Server.CommandFactory.{message.CommandName}");
+        return factory is not null
+            ? factory(arguments, targetGame)
+            : throw new ArgumentException($"Server command '{message.CommandName}' is not registered.", nameof(message));
     }
 
     private static string EffectiveArguments(string commandArguments)
@@ -120,14 +105,8 @@ public sealed class JsonServerCommandDeserializer : IServerCommandDeserializer
             ReadClampedVector(arguments.GetProperty(PositionArgumentName), MaxCoordinateMagnitude),
             ReadClampedVector(arguments.GetProperty(SpeedArgumentName), MaxSpeedMagnitude));
 
-        try
-        {
-            return Ioc.Resolve<ICommand>("Games.CreateItem", targetGame.Scope, specification);
-        }
-        catch
-        {
-            return new CreateGameItemPipeline(targetGame.Scope, specification).Build();
-        }
+        return OptionalIocDependency.Resolve<ICommand>("Games.CreateItem", targetGame.Scope, specification)
+            ?? new CreateGameItemPipeline(targetGame.Scope, specification).Build();
     }
 
     private static ICommand MoveCommandFactory(JsonElement arguments, Game targetGame)

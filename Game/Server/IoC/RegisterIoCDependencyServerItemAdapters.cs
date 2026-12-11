@@ -1,7 +1,6 @@
 namespace GameServer.IoC;
 
 using global::Game;
-using global::Game.Commands;
 using GameServer.Games;
 using GameServer.Games.Pipeline;
 
@@ -12,7 +11,7 @@ public sealed class RegisterIoCDependencyServerItemAdapters : ICommand
     private static readonly (Type TargetType, Func<object, IMovingObject> Factory)[] AdapterRules =
     [
         (typeof(IMovingObject), targetObject => (IMovingObject)targetObject),
-        (typeof(IGameItem), targetObject => new GameItemMovingObjectAdapter((IGameItem)targetObject))
+        (typeof(IMutableGameItem), targetObject => new GameItemMovingObjectAdapter((IMutableGameItem)targetObject))
     ];
 
     public void Execute()

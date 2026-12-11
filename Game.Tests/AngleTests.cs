@@ -1,4 +1,3 @@
-using Game;
 
 namespace Game.Tests;
 
@@ -128,11 +127,14 @@ public class AngleTests
     }
 
     [Fact]
-    public void TestHashCodePresence()
+    public void HashCode_AnglesWithNegativeAndPositiveEquivalentNumeratorsHaveTheSameKey()
     {
-        var angle = new Angle(15);
-        var hashCode = angle.GetHashCode();
-        Assert.Equal(7, hashCode);
+        var negative = new Angle(-1);
+        var positive = new Angle(7);
+        var angles = new HashSet<Angle> { negative };
+
+        Assert.Equal(negative, positive);
+        Assert.Contains(positive, angles);
     }
 
     [Fact]

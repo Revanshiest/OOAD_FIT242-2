@@ -2,69 +2,56 @@ namespace GameServer.Games;
 
 public sealed class Scope : IScope
 {
-    private readonly Dictionary<string, IGameItem> _itemsById = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, IReadOnlyGameItem> _itemsById = new();
     private readonly object? _iocScope;
 
     public Scope(object? iocScope = null)
     {
-        _iocScope = iocScope ?? TryResolveIocScope();
-    }
+        if (iocScope is not null and not Dictionary<string, Func<object[], object>>)
+        {
+            throw new ArgumentException("IoC scope has an unsupported type.", nameof(iocScope));
+        }
 
-    private static object? TryResolveIocScope()
-    {
-        try
-        {
-            return Ioc.Resolve<object>("IoC.Scope.Create");
-        }
-        catch
-        {
-            return null;
-        }
+        _iocScope = iocScope ?? global::Game.IoC.OptionalIocDependency.Resolve<object>("IoC.Scope.Create");
     }
 
     public object? IocScope => _iocScope;
 
-    public IReadOnlyCollection<string> ItemIds => _itemsById.Keys;
+    public IReadOnlyCollection<string> ItemIds => _itemsById.Keys.ToArray();
 
-    public IGameItem GetItem(string itemId)
+    public IReadOnlyGameItem GetItem(string itemId)
     {
-        _ = !string.IsNullOrWhiteSpace(itemId)
-            ? 0
-            : throw new ArgumentException("Item ID cannot be null or whitespace.", nameof(itemId));
+        global::Game.ArgumentValidation.RequireNonBlank(itemId, "Item ID cannot be null or whitespace.");
 
         return _itemsById.TryGetValue(itemId, out var item)
             ? item
             : throw new KeyNotFoundException($"Item with id '{itemId}' is not present in the scope.");
     }
 
-    public void Register(string itemId, IGameItem item)
+    public void Register(string itemId, IReadOnlyGameItem item)
     {
-        _ = !string.IsNullOrWhiteSpace(itemId)
-            ? 0
-            : throw new ArgumentException("Item ID cannot be null or whitespace.", nameof(itemId));
+        global::Game.ArgumentValidation.RequireNonBlank(itemId, "Item ID cannot be null or whitespace.");
         ArgumentNullException.ThrowIfNull(item);
 
-        _ = _itemsById.TryAdd(itemId, item)
-            ? 0
-            : throw new InvalidOperationException($"Item with id '{itemId}' already exists in the scope.");
+        if (!_itemsById.TryAdd(itemId, item))
+        {
+            throw new InvalidOperationException($"Item with id '{itemId}' already exists in the scope.");
+        }
     }
 
     public void Unregister(string itemId)
     {
-        _ = !string.IsNullOrWhiteSpace(itemId)
-            ? 0
-            : throw new ArgumentException("Item ID cannot be null or whitespace.", nameof(itemId));
+        global::Game.ArgumentValidation.RequireNonBlank(itemId, "Item ID cannot be null or whitespace.");
 
-        _ = _itemsById.Remove(itemId)
-            ? 0
-            : throw new KeyNotFoundException($"Item with id '{itemId}' is not present in the scope.");
+        if (!_itemsById.TryRemove(itemId, out _))
+        {
+            throw new KeyNotFoundException($"Item with id '{itemId}' is not present in the scope.");
+        }
     }
 
     public bool Contains(string itemId)
     {
-        _ = !string.IsNullOrWhiteSpace(itemId)
-            ? 0
-            : throw new ArgumentException("Item ID cannot be null or whitespace.", nameof(itemId));
+        global::Game.ArgumentValidation.RequireNonBlank(itemId, "Item ID cannot be null or whitespace.");
 
         return _itemsById.ContainsKey(itemId);
     }

@@ -7,27 +7,15 @@ using GameServer.Resharding;
 using GameServer.Routing;
 using GameServer.Workers;
 
-public sealed record WorkerStatistics(
-    int ThreadId,
-    int GameCount,
-    int PendingInputMessages,
-    int TotalQueuedCommandCount);
-
-public sealed class WorkerPool : IWorkerPool
+public sealed class WorkerPool : IWorkerPool, IGameRoutePublisher
 {
     public const int DefaultInputQueueCapacity = 65536;
 
     private readonly ConcurrentDictionary<int, WorkerCell> _cellsByThreadId = new();
     private readonly List<PrimaryRouter> _attachedRouters = new();
     private readonly object _routerLock = new();
-    private readonly GameWorkerSettings _settings;
-    private readonly TimeProvider _timeProvider;
-    private readonly IGameTerminationObserver _terminationObserver;
-    private readonly IServerCommandDeserializer _commandDeserializer;
-    private readonly IGameFactory _gameFactory;
-    private readonly ISnapshotCodec _snapshotCodec;
-    private readonly ITransitOverflowSink _overflowSink;
-    private readonly ISnapshotStore _snapshotStore;
+    private readonly WorkerHostConfiguration _configuration;
+    private readonly ITransitOverflowLifecycle? _overflowLifecycle;
     private readonly IWorkerHostFactory _workerHostFactory;
     private int _nextThreadId;
 
@@ -74,14 +62,10 @@ public sealed class WorkerPool : IWorkerPool
         ArgumentNullException.ThrowIfNull(snapshotStore);
         ArgumentNullException.ThrowIfNull(workerHostFactory);
 
-        _settings = settings;
-        _timeProvider = timeProvider;
-        _terminationObserver = terminationObserver;
-        _commandDeserializer = commandDeserializer;
-        _gameFactory = gameFactory;
-        _snapshotCodec = snapshotCodec;
-        _overflowSink = overflowSink;
-        _snapshotStore = snapshotStore;
+        var services = new GameWorkerSupportServices(snapshotCodec, this, overflowSink, snapshotStore);
+        _configuration = new WorkerHostConfiguration(
+            settings, timeProvider, terminationObserver, commandDeserializer, gameFactory, services);
+        _overflowLifecycle = overflowSink as ITransitOverflowLifecycle;
         _workerHostFactory = workerHostFactory;
     }
 
@@ -90,28 +74,26 @@ public sealed class WorkerPool : IWorkerPool
     public int StartWorker()
     {
         var threadId = Interlocked.Increment(ref _nextThreadId) - 1;
-        var cell = _workerHostFactory.CreateWorkerCell(
-            threadId,
-            _settings,
-            _timeProvider,
-            _terminationObserver,
-            _commandDeserializer,
-            _gameFactory,
-            _snapshotCodec,
-            this,
-            _overflowSink,
-            _snapshotStore);
-
-        cell.WorkerHost.Start();
-        (_overflowSink as BackupTransitThread)?.Start();
-
-        _cellsByThreadId[threadId] = cell;
-
+        var cell = _workerHostFactory.CreateWorkerCell(threadId, _configuration);
         lock (_routerLock)
         {
-            foreach (var router in _attachedRouters)
+            try
             {
-                router.RegisterWorker(threadId, cell.InputQueue);
+                _overflowLifecycle?.Start();
+                cell.WorkerHost.Start();
+                _cellsByThreadId[threadId] = cell;
+
+                foreach (var router in _attachedRouters)
+                {
+                    router.RegisterWorker(threadId, cell.InputQueue);
+                }
+            }
+            catch
+            {
+                _cellsByThreadId.TryRemove(threadId, out _);
+                UnregisterRouters(threadId);
+                StopHost(cell.WorkerHost);
+                throw;
             }
         }
 
@@ -139,9 +121,10 @@ public sealed class WorkerPool : IWorkerPool
         var sourceCell = _cellsByThreadId.GetValueOrDefault(sourceThreadId)
             ?? throw new KeyNotFoundException($"Worker '{sourceThreadId}' is not running in the pool.");
 
-        _ = _cellsByThreadId.ContainsKey(targetThreadId)
-            ? 0
-            : throw new KeyNotFoundException($"Target worker '{targetThreadId}' is not running in the pool.");
+        if (!_cellsByThreadId.ContainsKey(targetThreadId))
+        {
+            throw new KeyNotFoundException($"Target worker '{targetThreadId}' is not running in the pool.");
+        }
 
         foreach (var gameId in sourceCell.Scheduler.RegisteredGameIds)
         {
@@ -151,32 +134,86 @@ public sealed class WorkerPool : IWorkerPool
 
     public void StopWorker(int threadId)
     {
-        var hasCell = _cellsByThreadId.TryRemove(threadId, out var removedCell);
-        _ = hasCell
-            ? 0
-            : throw new KeyNotFoundException($"Worker '{threadId}' is not running in the pool.");
+        var cell = _cellsByThreadId.GetValueOrDefault(threadId)
+            ?? throw new KeyNotFoundException($"Worker '{threadId}' is not running in the pool.");
 
-        lock (_routerLock)
+        if (!IsWorkerDrained(threadId) && (cell.Scheduler.RegisteredGameCount > 0 || cell.InputQueue.PendingCount > 0))
         {
-            foreach (var router in _attachedRouters)
-            {
-                router.UnregisterWorker(threadId);
-            }
+            throw new InvalidOperationException($"Worker still owns games or queued messages: threadId={threadId}.");
         }
 
-        removedCell!.WorkerHost.Stop();
-        removedCell.WorkerHost.Join();
+        StopRegisteredWorker(threadId);
+    }
+
+    private void StopRegisteredWorker(int threadId)
+    {
+        if (!_cellsByThreadId.TryRemove(threadId, out var removedCell))
+        {
+            throw new KeyNotFoundException($"Worker '{threadId}' is not running in the pool.");
+        }
+
+        try
+        {
+            lock (_routerLock)
+            {
+                UnregisterRouters(threadId);
+            }
+        }
+        finally
+        {
+            StopHost(removedCell.WorkerHost);
+        }
+    }
+
+    private void UnregisterRouters(int threadId)
+    {
+        foreach (var router in _attachedRouters)
+        {
+            router.UnregisterWorker(threadId);
+        }
+    }
+
+    private static void StopHost(IWorkerThreadHost workerHost)
+    {
+        try
+        {
+            workerHost.Stop();
+            workerHost.Join();
+        }
+        finally
+        {
+            (workerHost as IDisposable)?.Dispose();
+        }
     }
 
     public void StopAll()
     {
-        var threadIds = _cellsByThreadId.Keys.ToList();
-        foreach (var threadId in threadIds)
+        var failures = new List<Exception>();
+        foreach (var threadId in _cellsByThreadId.Keys)
         {
-            StopWorker(threadId);
+            try
+            {
+                StopRegisteredWorker(threadId);
+            }
+            catch (Exception exception)
+            {
+                failures.Add(exception);
+            }
         }
 
-        (_overflowSink as BackupTransitThread)?.Stop();
+        try
+        {
+            _overflowLifecycle?.Stop();
+        }
+        catch (Exception exception)
+        {
+            failures.Add(exception);
+        }
+
+        if (failures.Count > 0)
+        {
+            throw new AggregateException("One or more worker resources could not be stopped.", failures);
+        }
     }
 
     public bool TryPost(int threadId, InboundMessage message)
@@ -184,14 +221,26 @@ public sealed class WorkerPool : IWorkerPool
         ArgumentNullException.ThrowIfNull(message);
 
         var targetCell = _cellsByThreadId.GetValueOrDefault(threadId);
-        return targetCell is not null && targetCell.InputQueue.TryWrite(message);
+        return targetCell?.InputQueue.TryWrite(message) ?? false;
     }
 
-    public IScope? TryGetGameScope(int threadId, string gameId)
+    public IReadOnlyGameScope? TryGetGameScope(int threadId, string gameId)
     {
-        return _cellsByThreadId.TryGetValue(threadId, out var cell)
-            ? cell.Scheduler.FindGame(gameId)?.Scope
-            : null;
+        var game = _cellsByThreadId.GetValueOrDefault(threadId)?.Scheduler.FindGame(gameId);
+        return game is null ? null : new DiagnosticGameScope(game.Scope);
+    }
+
+    private sealed class DiagnosticGameScope(IReadOnlyGameScope scope) : IReadOnlyGameScope
+    {
+        public IReadOnlyCollection<string> ItemIds => scope.ItemIds;
+
+        public bool Contains(string itemId) => scope.Contains(itemId);
+
+        public IReadOnlyGameItem GetItem(string itemId)
+        {
+            var item = scope.GetItem(itemId);
+            return new ReadOnlyGameItem(item.PropertyNames.ToDictionary(name => name, item.GetProperty));
+        }
     }
 
     public IReadOnlyList<WorkerStatistics> CollectStatistics()
@@ -218,5 +267,16 @@ public sealed class WorkerPool : IWorkerPool
         var targetCell = _cellsByThreadId.GetValueOrDefault(threadId);
         return targetCell?.InputQueue
             ?? throw new KeyNotFoundException($"Worker '{threadId}' is not present in the worker pool.");
+    }
+
+    public void PublishRoute(string gameId, int threadId)
+    {
+        lock (_routerLock)
+        {
+            foreach (var router in _attachedRouters)
+            {
+                router.ReshardingTable.SetRoute(gameId, threadId);
+            }
+        }
     }
 }

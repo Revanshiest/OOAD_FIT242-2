@@ -12,9 +12,8 @@ public class BackupTransitThreadTests
         var targetQueue = new BoundedMessageQueue<InboundMessage>(1);
         var message = new InboundMessage(0, "game-1", "token", "Move", "{}");
         Assert.True(targetQueue.TryWrite(message));
-        var backup = new BackupTransitThread();
+        using var backup = new BackupTransitThread();
         backup.Overflow(message, targetQueue);
-        await Task.Delay(100);
         backup.Stop();
 
         var joinTask = Task.Run(backup.Join);
@@ -29,11 +28,30 @@ public class BackupTransitThreadTests
     }
 
     [Fact]
+    public void Restart_DeliversMessagePendingWhenWorkerStopped()
+    {
+        using var backup = new BackupTransitThread(1);
+        var queue = new BoundedMessageQueue<InboundMessage>(1);
+        var first = new InboundMessage(0, "game-1", "token", "Move", "{}");
+        var second = first with { MessageId = "pending" };
+        Assert.True(queue.TryWrite(first));
+
+        backup.Overflow(second, queue);
+        backup.Stop();
+        backup.Join();
+
+        Assert.Equal(first, Assert.Single(queue.DrainAllAvailable()));
+        backup.Start();
+        Assert.True(ConditionWaiter.WaitUntil(() => queue.PendingCount == 1));
+        Assert.Equal(second, Assert.Single(queue.DrainAllAvailable()));
+    }
+
+    [Fact]
     public void StartedBackupThread_PushesTransitEnvelopesIntoTargetWriters()
     {
         var firstTargetWriter = new RecordingMessageWriter();
         var secondTargetWriter = new RecordingMessageWriter();
-        var backupTransitThread = new BackupTransitThread();
+        using var backupTransitThread = new BackupTransitThread();
 
         backupTransitThread.Start();
         backupTransitThread.Overflow(new InboundMessage(0, "game-1", "token", "Move", "{}"), firstTargetWriter);
@@ -53,19 +71,19 @@ public class BackupTransitThreadTests
     [Fact]
     public void Stop_TerminatesIdleBackupThread()
     {
-        var backupTransitThread = new BackupTransitThread();
+        using var backupTransitThread = new BackupTransitThread();
         backupTransitThread.Start();
 
         backupTransitThread.Stop();
         backupTransitThread.Join();
 
-        Assert.True(true);
+        Assert.False(backupTransitThread.IsRunning);
     }
 
     [Fact]
     public void BackupTransitThread_AutoStartsOnOverflow_AndDeliversEnvelope()
     {
-        var backupThread = new BackupTransitThread(16);
+        using var backupThread = new BackupTransitThread(16);
         Assert.False(backupThread.IsRunning);
 
         var targetQueue = new BoundedMessageQueue<InboundMessage>(16);

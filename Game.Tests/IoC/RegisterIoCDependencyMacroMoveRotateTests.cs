@@ -1,16 +1,17 @@
-using Game;
 using Game.Commands;
 using Game.IoC;
 using Moq;
-using Xunit;
 
 namespace Game.Tests;
 
-public class RegisterIoCDependencyMacroMoveRotateTests
+public class RegisterIoCDependencyMacroMoveRotateTests : IDisposable
 {
+    private readonly IoCTestScope _scope = IoCTestScope.Initialize();
+
+    public void Dispose() => _scope.Dispose();
+
     public RegisterIoCDependencyMacroMoveRotateTests()
     {
-        IoCTestScope.Initialize();
 
         Ioc.Resolve<ICommand>("IoC.Register", "Commands.Macro",
             (object[] args) => new MacroCommand((ICommand[])args[0])).Execute();

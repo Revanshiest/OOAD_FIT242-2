@@ -4,10 +4,33 @@ using Game;
 using Game.Commands;
 using GameServer.Games;
 using GameServer.Resharding;
+using System.Text.Json.Nodes;
 using Game = GameServer.Games.Game;
 
 public class GameSnapshotServiceTests
 {
+    [Fact]
+    public void RoundTrip_PreservesAwaitingStateAndNumericPropertyTypes()
+    {
+        var game = new Game("game-paused", GamePriority.Normal, new Scope());
+        game.SuspendForExternalEvent(DateTimeOffset.UnixEpoch);
+        game.Tell(new EmptyCommand());
+        var item = new GameItem();
+        item.SetProperty("Fuel", 1L);
+        item.SetProperty("Throttle", 1.0);
+        game.Scope.Register("ship", item);
+        var service = new GameSnapshotService();
+        var codec = new JsonServerSnapshotCodec();
+
+        var restored = service.RestoreGame(codec.Deserialize(codec.Serialize(service.CaptureSnapshot(game))));
+
+        Assert.True(restored.IsAwaitingExternalEvent);
+        Assert.Equal(TimeSpan.FromSeconds(1), restored.AwaitDuration(DateTimeOffset.UnixEpoch.AddSeconds(1)));
+        Assert.Equal((0, 0), restored.ExecuteBatch(1));
+        Assert.IsType<long>(restored.Scope.GetItem("ship").GetProperty("Fuel"));
+        Assert.IsType<double>(restored.Scope.GetItem("ship").GetProperty("Throttle"));
+    }
+
     [Fact]
     public void GameSnapshotService_CapturesAndRestoresGameSnapshot_Correctly()
     {
@@ -20,7 +43,7 @@ public class GameSnapshotServiceTests
         scope.Register("ship1", item);
 
         var game = new Game("game-srp", GamePriority.High, scope);
-        game.CommandQueue.Enqueue(new DummyCommand());
+        game.CommandQueue.Enqueue(new EmptyCommand());
 
         var snapshot = service.CaptureSnapshot(game);
 
@@ -101,9 +124,53 @@ public class GameSnapshotServiceTests
         Assert.Equal(new Vector([10, -5]), tank.GetProperty(GameServer.Games.Pipeline.GameItemProperty.Speed));
     }
 
-    private sealed class DummyCommand : ICommand
+    [Fact]
+    public void RegisteredCommand_RestoresParametersAndExecutesAgainstRestoredScope()
     {
-        public void Execute() { }
+        var registry = new CommandSnapshotRegistry();
+        registry.Register<SetFuelCommand>("Test.SetFuel",
+            command => new JsonObject { ["amount"] = command.Amount },
+            (root, _, scope) => new SetFuelCommand(scope, root.GetProperty("amount").GetInt32()));
+        var game = new Game("game-fuel", GamePriority.Normal, new Scope());
+        game.Scope.Register("ship", new GameItem());
+        game.Tell(new SetFuelCommand(game.Scope, 42));
+        var service = new GameSnapshotService(registry);
+
+        var restored = service.RestoreGame(service.CaptureSnapshot(game));
+        restored.ExecuteNextCommand();
+
+        Assert.Equal(42, restored.Scope.GetItem("ship").GetProperty("Fuel"));
+        Assert.DoesNotContain("Fuel", game.Scope.GetItem("ship").PropertyNames);
     }
+
+    [Theory]
+    [InlineData("LegacyCommand")]
+    [InlineData("""{"command":"Unregistered","amount":42}""")]
+    [InlineData("{")]
+    [InlineData("""{"command":null}""")]
+    [InlineData("""{"command":"Move"}""")]
+    public void UnrestorableCommand_RejectsMergeAndLeavesExistingGameIntact(string descriptor)
+    {
+        var snapshot = new GameSnapshot("test", GamePriority.Normal, [new("new-item", """{"Fuel":100}""")], [descriptor, "EmptyCommand"]);
+        var service = new GameSnapshotService();
+        var game = new Game("test", GamePriority.Normal, new Scope());
+        game.Scope.Register("existing-item", new GameItem());
+        game.Tell(new EmptyCommand());
+
+        Assert.NotNull(Record.Exception(() => service.MergeInto(game, snapshot)));
+
+        Assert.False(game.Scope.Contains("new-item"));
+        Assert.True(game.Scope.Contains("existing-item"));
+        Assert.Equal(1, game.CommandQueue.Count);
+        Assert.Equal((1, 0), game.ExecuteBatch(2));
+    }
+
+    private sealed class SetFuelCommand(IScope scope, int amount) : ICommand
+    {
+        public int Amount { get; } = amount;
+
+        public void Execute() => scope.GetItem("ship").RequireMutable().SetProperty("Fuel", Amount);
+    }
+
 }
 

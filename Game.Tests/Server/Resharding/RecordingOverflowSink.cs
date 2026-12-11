@@ -12,11 +12,3 @@ public sealed class RecordingOverflowSink : ITransitOverflowSink
         OverflowedMessages.Add((message, targetWriter));
     }
 }
-
-public sealed class FakeTransitResolver(IReadOnlyDictionary<int, IMessageQueueWriter<InboundMessage>> writersByThreadId) : ITransitResolver
-{
-    public IMessageQueueWriter<InboundMessage> ResolveWriter(int threadId)
-    {
-        return writersByThreadId[threadId];
-    }
-}

@@ -1,15 +1,13 @@
 namespace GameServer.Workers;
 
 using System.Collections.Frozen;
-using Game.Commands;
-using Game.IoC;
 using GameServer.Games;
 using GameServer.Messaging;
 using Game = GameServer.Games.Game;
 
 public sealed class PriorityRoundRobinScheduler : IGameScheduler
 {
-    private readonly Dictionary<string, Game> _gamesById = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Game> _gamesById = new();
     private readonly HashSet<string> _readyGameIds = new();
     private readonly Queue<Game> _readyHighPriorityGames = new();
     private readonly Queue<Game> _readyNormalPriorityGames = new();
@@ -17,13 +15,15 @@ public sealed class PriorityRoundRobinScheduler : IGameScheduler
     private readonly GameWorkerSettings _settings;
     private readonly IGameRateLimiter _rateLimiter;
     private readonly IGameTerminationObserver _terminationObserver;
+    private readonly ICommandFailureHandler _failureHandler;
 
     public event Action<ICommand, Exception>? CommandExecutionFailed;
 
     public PriorityRoundRobinScheduler(
         GameWorkerSettings settings,
         IGameRateLimiter rateLimiter,
-        IGameTerminationObserver terminationObserver)
+        IGameTerminationObserver terminationObserver,
+        ICommandFailureHandler? failureHandler = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(rateLimiter);
@@ -32,6 +32,7 @@ public sealed class PriorityRoundRobinScheduler : IGameScheduler
         _settings = settings;
         _rateLimiter = rateLimiter;
         _terminationObserver = terminationObserver;
+        _failureHandler = failureHandler ?? new CommandFailureDispatcher();
         _readyRingsByPriority = new Dictionary<GamePriority, Queue<Game>>
         {
             [GamePriority.High] = _readyHighPriorityGames,
@@ -47,17 +48,22 @@ public sealed class PriorityRoundRobinScheduler : IGameScheduler
 
     public bool HasReadyCommands => ReadyGameCount > 0;
 
-    public IReadOnlyCollection<string> RegisteredGameIds => _gamesById.Keys;
+    public IReadOnlyCollection<string> RegisteredGameIds => _gamesById.Keys.ToArray();
 
     public void Register(Game game)
     {
         ArgumentNullException.ThrowIfNull(game);
+        if (!_readyRingsByPriority.ContainsKey(game.Priority))
+        {
+            throw new ArgumentOutOfRangeException(nameof(game), game.Priority, "Game priority is not supported.");
+        }
 
-        _ = _gamesById.TryAdd(game.GameId, game)
-            ? 0
-            : throw new InvalidOperationException($"Game '{game.GameId}' is already registered in the scheduler.");
+        if (!_gamesById.TryAdd(game.GameId, game))
+        {
+            throw new InvalidOperationException($"Game '{game.GameId}' is already registered in the scheduler.");
+        }
 
-        _ = game.CommandQueue.HasCommands && !game.IsAwaitingExternalEvent && EnqueueReady(game);
+        NotifyCommandsQueued(game);
     }
 
     public Game? FindGame(string gameId)
@@ -69,12 +75,13 @@ public sealed class PriorityRoundRobinScheduler : IGameScheduler
     {
         ArgumentNullException.ThrowIfNull(game);
 
-        _ = _gamesById.TryGetValue(game.GameId, out var currentGame)
-            && ReferenceEquals(game, currentGame)
-            && game.CommandQueue.HasCommands
-            && !game.IsAwaitingExternalEvent
-            && EnqueueReady(game);
+        if (IsRegistered(game) && game.HasReadyCommands)
+        {
+            EnqueueReadyInto(_readyRingsByPriority[game.Priority], game);
+        }
     }
+
+    private bool IsRegistered(Game game) => ReferenceEquals(_gamesById.GetValueOrDefault(game.GameId), game);
 
     public ScheduleOutcome ScheduleCycle(DateTimeOffset currentTime)
     {
@@ -95,18 +102,17 @@ public sealed class PriorityRoundRobinScheduler : IGameScheduler
             int highPriorityBatchCount = 0;
             while (highPriorityIndex < highSnapshot.Length && (highPriorityBatchCount < HighToNormalRatio || normalPriorityIndex >= normalSnapshot.Length))
             {
-                var (dispatched, failed) = ServeGame(highSnapshot[highPriorityIndex++], currentTime, _readyHighPriorityGames);
+                var (dispatched, failed) = ActivateGame(highSnapshot[highPriorityIndex++], currentTime, _readyHighPriorityGames);
                 dispatchedCommandCount += dispatched;
                 failedCommandCount += failed;
                 highPriorityBatchCount++;
             }
 
-            while (normalPriorityIndex < normalSnapshot.Length)
+            if (normalPriorityIndex < normalSnapshot.Length)
             {
-                var (dispatched, failed) = ServeGame(normalSnapshot[normalPriorityIndex++], currentTime, _readyNormalPriorityGames);
+                var (dispatched, failed) = ActivateGame(normalSnapshot[normalPriorityIndex++], currentTime, _readyNormalPriorityGames);
                 dispatchedCommandCount += dispatched;
                 failedCommandCount += failed;
-                break;
             }
         }
 
@@ -122,7 +128,7 @@ public sealed class PriorityRoundRobinScheduler : IGameScheduler
         readyRing.Clear();
         foreach (var game in ringSnapshot)
         {
-            if (_gamesById.TryGetValue(game.GameId, out var currentGame) && ReferenceEquals(game, currentGame))
+            if (IsRegistered(game))
             {
                 _readyGameIds.Remove(game.GameId);
             }
@@ -132,18 +138,20 @@ public sealed class PriorityRoundRobinScheduler : IGameScheduler
 
     public void Unregister(string gameId, GameTerminationReason terminationReason)
     {
-        _ = _gamesById.Remove(gameId)
-            ? 0
-            : throw new KeyNotFoundException($"Game '{gameId}' is not registered in the scheduler.");
+        if (!_gamesById.TryRemove(gameId, out _))
+        {
+            throw new KeyNotFoundException($"Game '{gameId}' is not registered in the scheduler.");
+        }
 
         _readyGameIds.Remove(gameId);
-        _terminationObserver.NotifyGameTerminated(gameId, terminationReason);
+        Action<string, GameTerminationReason> notify = _terminationObserver.NotifyGameTerminated;
+        global::Game.OperationFailures.Notify(notify, observer => observer(gameId, terminationReason));
     }
 
     private IReadOnlyList<string> TerminateExpiredAwaitingGames(DateTimeOffset currentTime)
     {
         var expiredGameIds = _gamesById.Values
-            .Where(game => game.IsAwaitingExternalEvent && game.AwaitDuration(currentTime) > _settings.MaxExternalAwaitDuration)
+            .Where(game => game.HasAwaitExpired(currentTime, _settings.MaxExternalAwaitDuration))
             .Select(game => game.GameId)
             .ToList();
 
@@ -155,79 +163,66 @@ public sealed class PriorityRoundRobinScheduler : IGameScheduler
         return expiredGameIds;
     }
 
+    private (int DispatchedCommandCount, int FailedCommandCount) ActivateGame(
+        Game game, DateTimeOffset currentTime, Queue<Game> readyRing)
+    {
+        try
+        {
+            return ServeGame(game, currentTime, readyRing);
+        }
+        catch (Exception exception)
+        {
+            global::Game.OperationFailures.Record("game.schedule", exception, game.GameId);
+            if (IsRegistered(game) && game.HasReadyCommands)
+            {
+                EnqueueReadyInto(readyRing, game);
+            }
+            return (0, 0);
+        }
+    }
+
     private (int DispatchedCommandCount, int FailedCommandCount) ServeGame(Game game, DateTimeOffset currentTime, Queue<Game> readyRing)
     {
-        var isKnown = _gamesById.TryGetValue(game.GameId, out var currentGame)
-            && ReferenceEquals(game, currentGame)
-            && !game.IsAwaitingExternalEvent;
-        var admitted = isKnown && _rateLimiter.TryAdmit(game.GameId, currentTime);
+        if (!IsRegistered(game) || !game.CanExecuteCommands)
+        {
+            return (0, 0);
+        }
 
-        _ = isKnown && !admitted && EnqueueReadyInto(readyRing, game);
+        if (_rateLimiter.TryAdmit(game.GameId, currentTime))
+        {
+            return ExecuteGameBatch(game, readyRing);
+        }
 
-        return isKnown && admitted
-            ? ExecuteGameBatch(game, readyRing)
-            : (0, 0);
+        EnqueueReadyInto(readyRing, game);
+        return (0, 0);
     }
 
     private (int DispatchedCommandCount, int FailedCommandCount) ExecuteGameBatch(Game game, Queue<Game> readyRing)
     {
-        object? previousScope = null;
-        var gameIocScope = game.Scope.IocScope;
+        var result = game.ExecuteBatch(
+            _settings.CommandQuantumPerGameActivation,
+            ReportCommandFailure);
 
-        while (gameIocScope is not null)
+        if (game.HasReadyCommands)
         {
-            try
-            {
-                previousScope = Ioc.Resolve<object>("IoC.Scope.Current");
-                Ioc.Resolve<ICommand>("IoC.Scope.Current.Set", gameIocScope!).Execute();
-            }
-            catch
-            {
-            }
-            break;
+            EnqueueReadyInto(readyRing, game);
         }
 
-        try
+        return result;
+    }
+
+    private void ReportCommandFailure(ICommand command, Exception exception)
+    {
+        Action<ICommand, Exception> handle = _failureHandler.Handle;
+        global::Game.OperationFailures.Notify(handle, observer => observer(command, exception));
+        global::Game.OperationFailures.Notify(CommandExecutionFailed, observer => observer(command, exception));
+    }
+
+    private void EnqueueReadyInto(Queue<Game> readyRing, Game game)
+    {
+        if (_readyGameIds.Add(game.GameId))
         {
-            var (dispatched, failed) = game.ExecuteBatch(
-                _settings.CommandQuantumPerGameActivation,
-                (command, exception) => CommandExecutionFailed?.Invoke(command, exception));
-
-            _ = game.CommandQueue.HasCommands && !game.IsAwaitingExternalEvent && EnqueueReadyInto(readyRing, game);
-
-            return (dispatched, failed);
+            readyRing.Enqueue(game);
         }
-        finally
-        {
-            while (previousScope is not null)
-            {
-                try
-                {
-                    Ioc.Resolve<ICommand>("IoC.Scope.Current.Set", previousScope!).Execute();
-                }
-                catch
-                {
-                }
-                break;
-            }
-        }
-    }
-
-    private bool EnqueueReady(Game game)
-    {
-        return EnqueueReadyInto(_readyRingsByPriority[game.Priority], game);
-    }
-
-    private bool EnqueueReadyInto(Queue<Game> readyRing, Game game)
-    {
-        var shouldEnqueue = _readyGameIds.Add(game.GameId);
-        _ = shouldEnqueue && EnqueueDirect(readyRing, game);
-        return shouldEnqueue;
-    }
-
-    private static bool EnqueueDirect(Queue<Game> readyRing, Game game)
-    {
-        readyRing.Enqueue(game);
-        return true;
     }
 }

@@ -4,105 +4,156 @@ namespace GameServer.Resharding;
 
 using GameServer.Messaging;
 
-public sealed class BackupTransitThread : ITransitOverflowSink
+public sealed class BackupTransitThread : ITransitOverflowSink, ITransitOverflowLifecycle, IDisposable
 {
     public const int DefaultTransitQueueCapacity = 8192;
-    private const int DeliveryRetryDelayMilliseconds = 5;
-    private readonly ConcurrentQueue<TransitEnvelope> _transitQueue = new();
-    private readonly AutoResetEvent _hasWork = new(false);
-    private readonly CancellationTokenSource _stopSource = new();
-    private readonly Thread _thread;
-    private int _started;
+    private static readonly TimeSpan DeliveryRetryDelay = TimeSpan.FromMilliseconds(5);
+    private readonly BlockingCollection<TransitEnvelope> _transitQueue;
+    private readonly object _lifecycle = new();
+    private TransitEnvelope? _pendingDelivery;
+    private CancellationTokenSource? _stopSource;
+    private Thread? _thread;
+    private bool _disposed;
 
-    public BackupTransitThread()
-        : this(DefaultTransitQueueCapacity)
-    {
-    }
+    public BackupTransitThread() : this(DefaultTransitQueueCapacity) { }
 
     public BackupTransitThread(int transitQueueCapacity)
     {
-        _thread = new Thread(RunLoop)
-        {
-            IsBackground = true,
-            Name = "backup-transit"
-        };
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(transitQueueCapacity);
+        _transitQueue = new BlockingCollection<TransitEnvelope>(transitQueueCapacity);
     }
 
-    public bool IsRunning => Volatile.Read(ref _started) == 1 && !_stopSource.IsCancellationRequested;
+    public bool IsRunning
+    {
+        get
+        {
+            lock (_lifecycle)
+            {
+                return _thread is { IsAlive: true } && _stopSource is { IsCancellationRequested: false };
+            }
+        }
+    }
 
     public void Overflow(InboundMessage message, IMessageQueueWriter<InboundMessage> targetWriter)
     {
         ArgumentNullException.ThrowIfNull(message);
         ArgumentNullException.ThrowIfNull(targetWriter);
 
-        Start();
-        _transitQueue.Enqueue(new TransitEnvelope(message, targetWriter));
-        _hasWork.Set();
+        lock (_lifecycle)
+        {
+            Start();
+            if (!_transitQueue.TryAdd(new TransitEnvelope(message, targetWriter)))
+            {
+                throw new InvalidOperationException("The backup transit queue is full.");
+            }
+        }
     }
 
     public void Start()
     {
-        var shouldStart = Interlocked.CompareExchange(ref _started, 1, 0) == 0;
-        Action startAction = shouldStart ? _thread.Start : delegate { };
-        startAction();
+        lock (_lifecycle)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_thread is { IsAlive: true })
+            {
+                return;
+            }
+
+            _stopSource?.Dispose();
+            _stopSource = new CancellationTokenSource();
+            var cancellationToken = _stopSource.Token;
+            _thread = new Thread(() => RunLoop(cancellationToken)) { IsBackground = true, Name = "backup-transit" };
+            _thread.Start();
+        }
     }
 
     public void Stop()
     {
-        var shouldStop = !_stopSource.IsCancellationRequested;
-        Action stopAction = shouldStop ? StopAndSignal : delegate { };
-        stopAction();
+        lock (_lifecycle)
+        {
+            _stopSource?.Cancel();
+        }
     }
 
-    private void StopAndSignal()
+    void ITransitOverflowLifecycle.Stop()
     {
-        _stopSource.Cancel();
-        _hasWork.Set();
+        Stop();
+        Join();
     }
 
     public void Join()
     {
-        while (Volatile.Read(ref _started) == 1 && _thread.IsAlive)
+        Thread? thread;
+        lock (_lifecycle)
         {
-            _thread.Join();
-            break;
+            thread = _thread;
         }
-    }
 
-    private void RunLoop()
-    {
-        var waitHandles = new WaitHandle[] { _hasWork, _stopSource.Token.WaitHandle };
-
-        try
+        thread?.Join();
+        lock (_lifecycle)
         {
-            while (!_stopSource.IsCancellationRequested)
+            if (ReferenceEquals(thread, _thread))
             {
-                var workProcessed = ProcessPendingQueue();
-                _ = !workProcessed && WaitHandle.WaitAny(waitHandles) >= 0;
+                _stopSource?.Dispose();
+                _stopSource = null;
+                _thread = null;
             }
         }
-        catch (OperationCanceledException)
+    }
+
+    public void Dispose()
+    {
+        lock (_lifecycle)
         {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            _stopSource?.Cancel();
+        }
+
+        Join();
+        _transitQueue.Dispose();
+    }
+
+    private void RunLoop(CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                _pendingDelivery ??= _transitQueue.Take(cancellationToken);
+                if (TryDeliver(_pendingDelivery))
+                {
+                    _pendingDelivery = null;
+                }
+                else
+                {
+                    cancellationToken.WaitHandle.WaitOne(DeliveryRetryDelay);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            global::Game.OperationFailures.Record("transit.run", exception);
         }
     }
 
-    private bool ProcessPendingQueue()
+    private static bool TryDeliver(TransitEnvelope envelope)
     {
-        var hasItem = _transitQueue.TryDequeue(out var transitEnvelope);
-        _ = hasItem && DeliverTransitEnvelope(transitEnvelope!);
-        return hasItem;
-    }
-
-    private bool DeliverTransitEnvelope(TransitEnvelope transitEnvelope)
-    {
-        var delivered = transitEnvelope.TargetWriter.TryWrite(transitEnvelope.Message);
-
-        while (!delivered && !_stopSource.IsCancellationRequested)
+        try
         {
-            _stopSource.Token.WaitHandle.WaitOne(DeliveryRetryDelayMilliseconds);
-            delivered = !_stopSource.IsCancellationRequested && transitEnvelope.TargetWriter.TryWrite(transitEnvelope.Message);
+            return envelope.TargetWriter.TryWrite(envelope.Message);
         }
-
-        return true;
+        catch (Exception exception)
+        {
+            global::Game.OperationFailures.Record("transit.deliver", exception, envelope.Message.GameId);
+            return false;
+        }
     }
 }

@@ -1,6 +1,6 @@
 namespace GameServer.Games;
 
-public sealed class ReadOnlyGameItem : IGameItem
+public sealed class ReadOnlyGameItem : IReadOnlyGameItem
 {
     private readonly Dictionary<string, object> _properties;
 
@@ -19,8 +19,4 @@ public sealed class ReadOnlyGameItem : IGameItem
             : throw new KeyNotFoundException($"Property '{propertyName}' was not found on the read-only item.");
     }
 
-    public void SetProperty(string propertyName, object propertyValue)
-    {
-        throw new NotSupportedException($"Cannot modify read-only game item property '{propertyName}'.");
-    }
 }

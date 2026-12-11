@@ -2,28 +2,13 @@ namespace GameServer.Workers;
 
 using Game = GameServer.Games.Game;
 
-public sealed class SuspendGameCommand(Game targetGame, TimeProvider timeProvider) : ICommand
+public sealed class SuspendGameCommand(Game targetGame, TimeProvider timeProvider) : ICommand, IResumableSuspension
 {
-    private bool _resumeRequested;
+    private Action? _suspend = () => targetGame.SuspendForExternalEvent(timeProvider.GetUtcNow());
 
-    internal bool ResumeRequested => _resumeRequested;
+    public bool ResumeRequested => _suspend is null;
 
-    internal bool TryRequestResume()
-    {
-        if (_resumeRequested)
-        {
-            return false;
-        }
+    public void RequestResume() => _suspend = null;
 
-        _resumeRequested = true;
-        return true;
-    }
-
-    public void Execute()
-    {
-        if (!_resumeRequested)
-        {
-            targetGame.SuspendForExternalEvent(timeProvider.GetUtcNow());
-        }
-    }
+    public void Execute() => _suspend?.Invoke();
 }

@@ -1,82 +1,31 @@
 namespace GameServer.Endpoint;
 
-using System.Collections.Frozen;
 using System.Text.Json;
 using GameServer.Messaging;
 using GameServer.Routing;
-
-public enum EndpointRejectionReason
-{
-    MalformedMessage = 0,
-    AuthenticationFailed = 1,
-    WorkerQueueFull = 2,
-    RateLimited = 3,
-    PayloadTooLarge = 4,
-    ServerStopping = 5,
-    ForbiddenCommand = 6,
-    ServerUnavailable = 7
-}
-
-public sealed record EndpointResponse(bool Accepted, int RoutingKey, EndpointRejectionReason? RejectionReason);
-
-public sealed class PayloadTooLargeException : ArgumentException
-{
-    public PayloadTooLargeException(string message, string paramName)
-        : base(message, paramName)
-    {
-    }
-}
 
 public sealed class Endpoint : IEndpoint
 {
     private static readonly EndpointResponse StoppingResponse = new(false, 0, EndpointRejectionReason.ServerStopping);
     private static readonly EndpointResponse PayloadTooLargeResponse = new(false, 0, EndpointRejectionReason.PayloadTooLarge);
     private static readonly EndpointResponse MalformedMessageResponse = new(false, 0, EndpointRejectionReason.MalformedMessage);
-    private static readonly EndpointResponse AuthFailedResponse = new(false, 0, EndpointRejectionReason.AuthenticationFailed);
-    private static readonly EndpointResponse RateLimitedResponse = new(false, 0, EndpointRejectionReason.RateLimited);
-    private static readonly EndpointResponse QueueFullResponse = new(false, 0, EndpointRejectionReason.WorkerQueueFull);
-    private static readonly EndpointResponse ForbiddenCommandResponse = new(false, 0, EndpointRejectionReason.ForbiddenCommand);
     private static readonly EndpointResponse ServerUnavailableResponse = new(false, 0, EndpointRejectionReason.ServerUnavailable);
-
-    private static readonly FrozenDictionary<EndpointRejectionReason, EndpointResponse> RejectionResponses =
-        new Dictionary<EndpointRejectionReason, EndpointResponse>
-        {
-            [EndpointRejectionReason.ServerStopping] = StoppingResponse,
-            [EndpointRejectionReason.PayloadTooLarge] = PayloadTooLargeResponse,
-            [EndpointRejectionReason.MalformedMessage] = MalformedMessageResponse,
-            [EndpointRejectionReason.AuthenticationFailed] = AuthFailedResponse,
-            [EndpointRejectionReason.RateLimited] = RateLimitedResponse,
-            [EndpointRejectionReason.WorkerQueueFull] = QueueFullResponse,
-            [EndpointRejectionReason.ForbiddenCommand] = ForbiddenCommandResponse,
-            [EndpointRejectionReason.ServerUnavailable] = ServerUnavailableResponse
-        }.ToFrozenDictionary();
 
     private const int PrecomputedResponsePoolSize = 64;
 
     private static readonly EndpointResponse[] PrecomputedAcceptedResponses =
         Enumerable.Range(0, PrecomputedResponsePoolSize).Select(threadId => new EndpointResponse(true, threadId, null)).ToArray();
 
-    private static readonly Dictionary<bool, Func<int, EndpointResponse>> WorkerDispatchOutcomes = new()
-    {
-        [true] = GetAcceptedResponse,
-        [false] = threadId => new EndpointResponse(false, threadId, EndpointRejectionReason.WorkerQueueFull)
-    };
-
-    private static readonly Dictionary<(bool Auth, bool Rate), Func<Endpoint, InboundMessage, EndpointResponse>> InboundValidations = new()
-    {
-        [(false, false)] = (_, _) => Rejected(EndpointRejectionReason.AuthenticationFailed),
-        [(false, true)] = (_, _) => Rejected(EndpointRejectionReason.AuthenticationFailed),
-        [(true, false)] = (_, _) => Rejected(EndpointRejectionReason.RateLimited),
-        [(true, true)] = (endpoint, message) => endpoint.DispatchToWorker(message)
-    };
+    private static readonly Func<string, EndpointResponse> RejectDuringShutdown = _ => StoppingResponse;
 
     private readonly IAuthenticator _authenticator;
     private readonly IMessageParser<InboundMessage> _messageParser;
-    private readonly IRouter _router;
+    private readonly Func<InboundMessage, MessageDispatchResult> _dispatch;
     private readonly IGameRateLimiter _gameRateLimiter;
     private readonly TimeProvider _timeProvider;
-    private readonly Dictionary<bool, Func<string, EndpointResponse>> _acceptanceRoutes;
-    private volatile bool _isSealed;
+    private readonly Func<InboundMessage, EndpointRejectionReason?>[] _admissionChecks;
+    private readonly object _dispatchGate = new();
+    private volatile Func<string, EndpointResponse> _accept;
 
     public static EndpointResponse GetAcceptedResponse(int threadId)
     {
@@ -85,7 +34,7 @@ public sealed class Endpoint : IEndpoint
     }
 
     public Endpoint(IAuthenticator authenticator, IMessageParser<InboundMessage> messageParser, IRouter router)
-        : this(authenticator, messageParser, router, PermissiveRateLimiter.Instance, TimeProvider.System)
+        : this(authenticator, messageParser, router, new PermissiveRateLimiter(), TimeProvider.System)
     {
     }
 
@@ -95,41 +44,60 @@ public sealed class Endpoint : IEndpoint
         IRouter router,
         IGameRateLimiter gameRateLimiter,
         TimeProvider timeProvider)
+        : this(authenticator, messageParser, router, gameRateLimiter, timeProvider, [])
+    {
+    }
+
+    public Endpoint(
+        IAuthenticator authenticator,
+        IMessageParser<InboundMessage> messageParser,
+        IRouter router,
+        IGameRateLimiter gameRateLimiter,
+        TimeProvider timeProvider,
+        IEnumerable<Func<InboundMessage, EndpointRejectionReason?>> commandAdmissionRules)
     {
         ArgumentNullException.ThrowIfNull(authenticator);
         ArgumentNullException.ThrowIfNull(messageParser);
         ArgumentNullException.ThrowIfNull(router);
         ArgumentNullException.ThrowIfNull(gameRateLimiter);
         ArgumentNullException.ThrowIfNull(timeProvider);
+        ArgumentNullException.ThrowIfNull(commandAdmissionRules);
 
         _authenticator = authenticator;
         _messageParser = messageParser;
-        _router = router;
+        _dispatch = router is IMessageRouter messageRouter
+            ? messageRouter.TryDispatch
+            : message =>
+            {
+                var target = router.ResolveTarget(message.RoutingKey, message.GameId);
+                return new MessageDispatchResult(target.ThreadId, target.Writer.TryWrite(message));
+            };
         _gameRateLimiter = gameRateLimiter;
         _timeProvider = timeProvider;
-        _acceptanceRoutes = new()
-        {
-            [true] = _ => StoppingResponse,
-            [false] = AcceptActive
-        };
+        _admissionChecks = [CheckAuthentication, CheckCommandAccess, .. commandAdmissionRules, CheckRateLimit];
+        Array.ForEach(_admissionChecks, rule => ArgumentNullException.ThrowIfNull(rule, nameof(commandAdmissionRules)));
+        _accept = AcceptActive;
     }
 
-    public bool IsAcceptanceSealed => _isSealed;
+    public bool IsAcceptanceSealed => _accept == RejectDuringShutdown;
 
     public void SealAcceptance()
     {
-        _isSealed = true;
+        lock (_dispatchGate)
+        {
+            _accept = RejectDuringShutdown;
+        }
     }
 
     public void ResumeAcceptance()
     {
-        _isSealed = false;
+        lock (_dispatchGate)
+        {
+            _accept = AcceptActive;
+        }
     }
 
-    public EndpointResponse Accept(string requestPayload)
-    {
-        return _acceptanceRoutes[_isSealed](requestPayload);
-    }
+    public EndpointResponse Accept(string requestPayload) => _accept(requestPayload);
 
     internal EndpointResponse AcceptActive(string requestPayload)
     {
@@ -141,43 +109,52 @@ public sealed class Endpoint : IEndpoint
         }
         catch (PayloadTooLargeException)
         {
-            return Rejected(EndpointRejectionReason.PayloadTooLarge);
+            return PayloadTooLargeResponse;
         }
         catch (JsonException)
         {
-            return Rejected(EndpointRejectionReason.MalformedMessage);
+            return MalformedMessageResponse;
         }
         catch (ArgumentException)
         {
-            return Rejected(EndpointRejectionReason.MalformedMessage);
+            return MalformedMessageResponse;
         }
 
-        var isAuth = _authenticator.IsAuthenticated(inboundMessage);
-        var isInternalCommand = inboundMessage.CommandName.StartsWith("Server.", StringComparison.Ordinal);
-        var isRateAdmitted = isAuth && !isInternalCommand
-            && _gameRateLimiter.TryAdmit(inboundMessage.GameId, _timeProvider.GetUtcNow());
+        foreach (var check in _admissionChecks)
+        {
+            if (check(inboundMessage) is { } rejection)
+            {
+                return new EndpointResponse(false, 0, rejection);
+            }
+        }
 
-        return isAuth && isInternalCommand
-            ? Rejected(EndpointRejectionReason.ForbiddenCommand)
-            : InboundValidations[(isAuth, isRateAdmitted)](this, inboundMessage);
+        lock (_dispatchGate)
+        {
+            return IsAcceptanceSealed ? StoppingResponse : DispatchToWorker(inboundMessage);
+        }
     }
+
+    private EndpointRejectionReason? CheckAuthentication(InboundMessage message) =>
+        _authenticator.TryAuthenticate(message) ? null : EndpointRejectionReason.AuthenticationFailed;
+
+    private static EndpointRejectionReason? CheckCommandAccess(InboundMessage message) =>
+        ServerCommandNames.HasReservedPrefix(message.CommandName) ? EndpointRejectionReason.ForbiddenCommand : null;
+
+    private EndpointRejectionReason? CheckRateLimit(InboundMessage message) =>
+        _gameRateLimiter.TryAdmit(message.GameId, _timeProvider.GetUtcNow()) ? null : EndpointRejectionReason.RateLimited;
 
     private EndpointResponse DispatchToWorker(InboundMessage inboundMessage)
     {
         try
         {
-            var routeTarget = _router.ResolveTarget(inboundMessage.RoutingKey, inboundMessage.GameId);
-            var isWritten = routeTarget.Writer.TryWrite(inboundMessage);
-            return WorkerDispatchOutcomes[isWritten](routeTarget.ThreadId);
+            var dispatch = _dispatch(inboundMessage);
+            return dispatch.IsEnqueued
+                ? GetAcceptedResponse(dispatch.ThreadId)
+                : new EndpointResponse(false, dispatch.ThreadId, EndpointRejectionReason.WorkerQueueFull);
         }
         catch (NoWorkersAvailableException)
         {
-            return Rejected(EndpointRejectionReason.ServerUnavailable);
+            return ServerUnavailableResponse;
         }
-    }
-
-    private static EndpointResponse Rejected(EndpointRejectionReason rejectionReason)
-    {
-        return RejectionResponses.GetValueOrDefault(rejectionReason, new EndpointResponse(false, 0, rejectionReason));
     }
 }

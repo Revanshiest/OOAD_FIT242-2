@@ -26,7 +26,7 @@ public sealed class HmacMessageAuthenticator : IAuthenticator
         _timeProvider = timeProvider;
     }
 
-    public bool IsAuthenticated(InboundMessage message)
+    public bool TryAuthenticate(InboundMessage message)
     {
         ArgumentNullException.ThrowIfNull(message);
 
@@ -49,7 +49,12 @@ public sealed class HmacMessageAuthenticator : IAuthenticator
             && IsTimestampWithinWindow(messageTimestampUnixSeconds)
             && IsSignatureValid(timestampPart, signaturePart, message);
 
-        return isSignatureValid && RecordSignature(signaturePart, message, messageTimestampUnixSeconds);
+        if (!isSignatureValid)
+        {
+            return false;
+        }
+
+        return RecordSignature(signaturePart, message, messageTimestampUnixSeconds);
     }
 
     private bool RecordSignature(string signaturePart, InboundMessage message, long messageTimestampUnixSeconds)

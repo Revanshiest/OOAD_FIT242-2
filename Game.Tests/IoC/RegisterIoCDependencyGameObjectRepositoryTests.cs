@@ -1,15 +1,12 @@
-using Game;
 using Game.IoC;
-using Xunit;
 
 namespace Game.Tests;
 
-public class RegisterIoCDependencyGameObjectRepositoryTests
+public class RegisterIoCDependencyGameObjectRepositoryTests : IDisposable
 {
-    public RegisterIoCDependencyGameObjectRepositoryTests()
-    {
-        IoCTestScope.Initialize();
-    }
+    private readonly IoCTestScope _scope = IoCTestScope.Initialize();
+
+    public void Dispose() => _scope.Dispose();
 
     [Fact]
     public void Execute_RegistersGameObjectRepositoryDependency()

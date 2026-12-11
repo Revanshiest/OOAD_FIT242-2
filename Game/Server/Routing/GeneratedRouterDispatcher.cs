@@ -3,8 +3,6 @@ using GameServer.Messaging;
 
 namespace GameServer.Routing;
 
-public sealed record RouteTarget(int ThreadId, INonBlockingMessageWriter<InboundMessage> Writer);
-
 public sealed class GeneratedRouterDispatcher
 {
     private volatile DispatchState _state;
@@ -13,9 +11,10 @@ public sealed class GeneratedRouterDispatcher
     {
         ArgumentNullException.ThrowIfNull(targetWriters);
 
-        _ = targetWriters.Count > 0
-            ? 0
-            : throw new ArgumentException("At least one target writer is required.", nameof(targetWriters));
+        if (targetWriters.Count == 0)
+        {
+            throw new ArgumentException("At least one target writer is required.", nameof(targetWriters));
+        }
 
         _state = CreateDispatchState(targetWriters);
     }
@@ -36,9 +35,10 @@ public sealed class GeneratedRouterDispatcher
     {
         ArgumentNullException.ThrowIfNull(targetWriters);
 
-        _ = targetWriters.Count > 0
-            ? 0
-            : throw new ArgumentException("At least one target writer is required.", nameof(targetWriters));
+        if (targetWriters.Count == 0)
+        {
+            throw new ArgumentException("At least one target writer is required.", nameof(targetWriters));
+        }
 
         _state = CreateDispatchState(targetWriters);
     }
@@ -66,7 +66,6 @@ public sealed class GeneratedRouterDispatcher
 
     private static DispatchState CreateDispatchState(RouteTarget[] targets)
     {
-
         var compiledDispatch = CompileDispatchDelegate(targets);
         var compiledRouteDispatch = CompileRouteDispatchDelegate(targets);
         return new DispatchState(targets, compiledDispatch, compiledRouteDispatch);
@@ -105,9 +104,9 @@ public sealed class GeneratedRouterDispatcher
 
         var hashTargetAccess = Expression.ArrayIndex(targetTableExpression, positiveIndexExpression);
         var overrideTarget = Expression.Variable(typeof(RouteTarget), "overrideTarget");
-        var isOverrideValid = Expression.Call(targetsByIdExpression,
-            typeof(Dictionary<int, RouteTarget>).GetMethod(nameof(Dictionary<int, RouteTarget>.TryGetValue))!,
-            overrideThreadIdExpression, overrideTarget);
+        var lookupMethod = typeof(Dictionary<int, RouteTarget>).GetMethod(nameof(Dictionary<int, RouteTarget>.TryGetValue))
+            ?? throw new MissingMethodException(nameof(Dictionary<int, RouteTarget>.TryGetValue));
+        var isOverrideValid = Expression.Call(targetsByIdExpression, lookupMethod, overrideThreadIdExpression, overrideTarget);
 
         var resolvedTargetExpression = Expression.Block([overrideTarget], Expression.Condition(
             isOverrideValid,

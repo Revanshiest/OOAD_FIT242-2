@@ -4,8 +4,13 @@ using GameServer.Resharding;
 
 public sealed class ReshardingRouteCleanupTerminationObserver : IGameTerminationObserver
 {
-    private readonly IReshardingTable _reshardingTable;
-    private readonly IGameTerminationObserver? _innerObserver;
+    private readonly Action<string> _removeRoute;
+    private readonly IReadOnlyDictionary<GameTerminationReason, Action<string>> _routeUpdates =
+        new Dictionary<GameTerminationReason, Action<string>>
+        {
+            [GameTerminationReason.GameTransferred] = _ => { }
+        };
+    private readonly IGameTerminationObserver _innerObserver;
 
     public ReshardingRouteCleanupTerminationObserver(
         IReshardingTable reshardingTable,
@@ -13,19 +18,14 @@ public sealed class ReshardingRouteCleanupTerminationObserver : IGameTermination
     {
         ArgumentNullException.ThrowIfNull(reshardingTable);
 
-        _reshardingTable = reshardingTable;
-        _innerObserver = innerObserver;
+        _removeRoute = reshardingTable.RemoveRoute;
+        _innerObserver = innerObserver ?? new NullGameTerminationObserver();
     }
 
     public void NotifyGameTerminated(string gameId, GameTerminationReason terminationReason)
     {
-        _ = terminationReason != GameTerminationReason.GameTransferred && RemoveRoute(gameId);
-        _innerObserver?.NotifyGameTerminated(gameId, terminationReason);
-    }
-
-    private bool RemoveRoute(string gameId)
-    {
-        _reshardingTable.RemoveRoute(gameId);
-        return true;
+        var updateRoute = _routeUpdates.GetValueOrDefault(terminationReason, _removeRoute);
+        updateRoute(gameId);
+        _innerObserver.NotifyGameTerminated(gameId, terminationReason);
     }
 }

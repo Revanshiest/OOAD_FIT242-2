@@ -2,15 +2,17 @@ namespace GameServer.Workers;
 
 using GameServer.Messaging;
 
-public sealed class WorkerThreadHost : IWorkerThreadHost
+public sealed class WorkerThreadHost : IWorkerThreadHost, IDisposable
 {
     private static readonly TimeSpan WorkerIdlePollInterval = TimeSpan.FromMilliseconds(5);
-    private readonly int _threadId;
     private readonly IGameWorker _worker;
     private readonly TimeProvider _timeProvider;
+    private readonly object? _iocScope;
     private readonly CancellationTokenSource _stopSource = new();
     private readonly Thread _thread;
     private int _started;
+    private int _disposed;
+    private Exception? _lastUnhandledException;
 
     public event Action<Exception>? UnhandledExceptionOccurred;
 
@@ -20,86 +22,105 @@ public sealed class WorkerThreadHost : IWorkerThreadHost
         INonBlockingMessageWriter<InboundMessage> messageWriter,
         TimeProvider timeProvider)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(threadId, nameof(threadId));
+        ArgumentOutOfRangeException.ThrowIfNegative(threadId);
         ArgumentNullException.ThrowIfNull(worker);
         ArgumentNullException.ThrowIfNull(messageWriter);
         ArgumentNullException.ThrowIfNull(timeProvider);
 
-        _threadId = threadId;
         _worker = worker;
-        MessageWriter = messageWriter;
         _timeProvider = timeProvider;
-        _thread = new Thread(RunLoop)
-        {
-            IsBackground = true,
-            Name = $"worker-thread-{threadId}"
-        };
+        _iocScope = GameExecutionScope.CaptureCurrent();
+        ThreadId = threadId;
+        MessageWriter = messageWriter;
+        _thread = new Thread(RunLoop) { IsBackground = true, Name = $"worker-thread-{threadId}" };
     }
 
-    public int ThreadId => _threadId;
+    public int ThreadId { get; }
 
     public INonBlockingMessageWriter<InboundMessage> MessageWriter { get; }
 
     public bool IsShutdownCompleted => _worker.IsShutdownCompleted;
 
-    public Exception? LastUnhandledException { get; private set; }
+    public Exception? LastUnhandledException => Volatile.Read(ref _lastUnhandledException);
 
-    public bool IsRunning => Volatile.Read(ref _started) == 1 && !_stopSource.IsCancellationRequested;
+    public bool IsRunning => _thread.IsAlive && !_stopSource.IsCancellationRequested;
 
     public void Start()
     {
-        var shouldStart = Interlocked.CompareExchange(ref _started, 1, 0) == 0;
-        Action startAction = shouldStart ? _thread.Start : delegate { };
-        startAction();
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if (Interlocked.CompareExchange(ref _started, 1, 0) == 0)
+        {
+            _thread.Start();
+        }
     }
 
     public void Stop()
     {
-        var shouldStop = !_stopSource.IsCancellationRequested;
-        Action stopAction = shouldStop ? _stopSource.Cancel : delegate { };
-        stopAction();
+        if (!_stopSource.IsCancellationRequested)
+        {
+            _stopSource.Cancel();
+        }
     }
 
     public void Join()
     {
-        _thread.Join();
+        if (_thread.IsAlive)
+        {
+            _thread.Join();
+        }
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+        {
+            Stop();
+            Join();
+            _stopSource.Dispose();
+        }
     }
 
     private void RunLoop()
     {
         try
         {
+            using var scope = GameExecutionScope.Enter(_iocScope);
             while (!_stopSource.IsCancellationRequested)
             {
-                var cycleResult = RunProtectedCycle();
-                var performedWork = cycleResult is not null && (cycleResult.DispatchedCommandCount > 0 || cycleResult.RoutedMessageCount > 0);
-
-                var shouldWait = !performedWork || !_worker.HasReadyWork;
-                _ = shouldWait && WaitForIncomingMessage();
+                RunProtectedCycle();
             }
-        }
-        catch (OperationCanceledException)
-        {
-        }
-    }
-
-    private bool WaitForIncomingMessage()
-    {
-        _worker.WaitForIncomingMessage(WorkerIdlePollInterval, _stopSource.Token);
-        return true;
-    }
-
-    private WorkerCycleResult? RunProtectedCycle()
-    {
-        try
-        {
-            return _worker.ExecuteCycle(_timeProvider.GetUtcNow());
         }
         catch (Exception exception)
         {
-            LastUnhandledException = exception;
-            UnhandledExceptionOccurred?.Invoke(exception);
-            return null;
+            ReportFailure(exception);
         }
+    }
+
+    private void RunProtectedCycle()
+    {
+        try
+        {
+            var cycle = _worker.ExecuteCycle(_timeProvider.GetUtcNow());
+            var performedWork = cycle.DispatchedCommandCount > 0 || cycle.RoutedMessageCount > 0;
+            if (!performedWork || !_worker.HasReadyWork)
+            {
+                _worker.WaitForIncomingMessage(WorkerIdlePollInterval, _stopSource.Token);
+            }
+        }
+        catch (OperationCanceledException) when (_stopSource.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            ReportFailure(exception);
+            _stopSource.Token.WaitHandle.WaitOne(WorkerIdlePollInterval);
+        }
+    }
+
+    private void ReportFailure(Exception exception)
+    {
+        Volatile.Write(ref _lastUnhandledException, exception);
+        global::Game.OperationFailures.Record("worker.cycle", exception, ThreadId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        global::Game.OperationFailures.Notify(UnhandledExceptionOccurred, observer => observer(exception));
     }
 }

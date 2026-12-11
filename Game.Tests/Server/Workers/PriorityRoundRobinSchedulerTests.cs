@@ -1,7 +1,5 @@
 namespace Game.Tests.Server.Workers;
 
-using Game.Commands;
-using Game.IoC;
 using GameServer.Games;
 using GameServer.Messaging;
 using GameServer.Workers;
@@ -9,6 +7,26 @@ using Game = GameServer.Games.Game;
 
 public class PriorityRoundRobinSchedulerTests
 {
+    [Fact]
+    public void ScheduleCycle_ExecutesOtherReadyGames_WhenFailureObserverThrows()
+    {
+        var scheduler = new PriorityRoundRobinScheduler(
+            GameWorkerSettings.CreateDefault(), new CommandRateLimiter(16, 64), new NullGameTerminationObserver());
+        var first = new Game("first", GamePriority.Normal, new Scope());
+        var second = new Game("second", GamePriority.Normal, new Scope());
+        first.Tell(new ActionCommand(() => throw new InvalidOperationException("Command failed.")));
+        var command = new RecordingCommand();
+        second.Tell(command);
+        scheduler.Register(first);
+        scheduler.Register(second);
+        scheduler.CommandExecutionFailed += (_, _) => throw new ApplicationException("Observer failed.");
+
+        var result = scheduler.ScheduleCycle(TestTimestamp);
+
+        Assert.Equal(1, result.FailedCommandCount);
+        Assert.True(command.WasExecuted);
+    }
+
     private static readonly DateTimeOffset TestTimestamp = new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
     private const int CommandQuantum = 4;
 
@@ -30,9 +48,8 @@ public class PriorityRoundRobinSchedulerTests
     [Fact]
     public void Scheduler_SetsGameIoCScope_DuringCommandExecution()
     {
-        new InitCommand().Execute();
-        var rootScope = Ioc.Resolve<object>("IoC.Scope.Create");
-        Ioc.Resolve<ICommand>("IoC.Scope.Current.Set", rootScope).Execute();
+        using var testScope = IoCTestScope.Initialize();
+        var rootScope = Ioc.Resolve<object>("IoC.Scope.Current");
 
         var gameScope = new Scope();
         Assert.NotNull(gameScope.IocScope);
@@ -56,7 +73,7 @@ public class PriorityRoundRobinSchedulerTests
         var scheduler = new PriorityRoundRobinScheduler(
             GameWorkerSettings.CreateDefault(),
             new CommandRateLimiter(16, 64),
-            NullGameTerminationObserver.Instance);
+            new NullGameTerminationObserver());
 
         scheduler.Register(game);
 
@@ -76,7 +93,7 @@ public class PriorityRoundRobinSchedulerTests
         var scheduler = new PriorityRoundRobinScheduler(
             GameWorkerSettings.CreateDefault(),
             mockLimiter,
-            NullGameTerminationObserver.Instance);
+            new NullGameTerminationObserver());
 
         var game = new Game("g-lim", GamePriority.Normal, new Scope());
         game.CommandQueue.Enqueue(new ActionCommand(() => { }));
@@ -94,18 +111,18 @@ public class PriorityRoundRobinSchedulerTests
         var scheduler = new PriorityRoundRobinScheduler(
             settings,
             new CommandRateLimiter(settings.RateLimitBucketCapacity, settings.RateLimitTokensPerSecond),
-            NullGameTerminationObserver.Instance);
+            new NullGameTerminationObserver());
 
         var executionOrder = new List<string>();
 
-        for (int i = 1; i <= 6; i++)
+        foreach (var i in Enumerable.Range(1, 6))
         {
             var highGame = new Game($"high-{i}", GamePriority.High, new Scope());
             highGame.CommandQueue.Enqueue(new LogCommand($"high-{i}", executionOrder));
             scheduler.Register(highGame);
         }
 
-        for (int i = 1; i <= 2; i++)
+        foreach (var i in Enumerable.Range(1, 2))
         {
             var normalGame = new Game($"normal-{i}", GamePriority.Normal, new Scope());
             normalGame.CommandQueue.Enqueue(new LogCommand($"normal-{i}", executionOrder));
@@ -132,7 +149,7 @@ public class PriorityRoundRobinSchedulerTests
         var scheduler = new PriorityRoundRobinScheduler(
             settings,
             new CommandRateLimiter(settings.RateLimitBucketCapacity, settings.RateLimitTokensPerSecond),
-            NullGameTerminationObserver.Instance);
+            new NullGameTerminationObserver());
 
         Exception? capturedException = null;
         ICommand? capturedCommand = null;

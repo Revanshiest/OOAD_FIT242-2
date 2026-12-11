@@ -3,15 +3,21 @@ namespace Game;
 public sealed class Vector : IEquatable<Vector>
 {
     private readonly int[] coordinates;
+    private readonly IReadOnlyList<int> _readOnlyCoordinates;
 
     public Vector(int[] coordinates)
     {
-        ArgumentNullException.ThrowIfNull(coordinates);
-
-        this.coordinates = [.. coordinates];
+        this.coordinates = (int[])(coordinates ?? throw new ArgumentNullException(nameof(coordinates))).Clone();
+        _readOnlyCoordinates = Array.AsReadOnly(this.coordinates);
     }
 
-    public IReadOnlyList<int> Coordinates => coordinates;
+    private Vector(IEnumerable<int> coordinates)
+    {
+        this.coordinates = coordinates.ToArray();
+        _readOnlyCoordinates = Array.AsReadOnly(this.coordinates);
+    }
+
+    public IReadOnlyList<int> Coordinates => _readOnlyCoordinates;
 
     public static Vector operator +(Vector left, Vector right)
     {
@@ -19,7 +25,7 @@ public sealed class Vector : IEquatable<Vector>
         ArgumentNullException.ThrowIfNull(right);
 
         return left.coordinates.Length == right.coordinates.Length
-            ? new Vector(left.coordinates.Zip(right.coordinates, (leftCoordinate, rightCoordinate) => leftCoordinate + rightCoordinate).ToArray())
+            ? new Vector(left.coordinates.Zip(right.coordinates, (leftCoordinate, rightCoordinate) => checked(leftCoordinate + rightCoordinate)))
             : throw new ArgumentException("Vectors must be of the same length.");
     }
 

@@ -23,7 +23,7 @@ public class ServerShutdownCoordinatorTests
         var workerPool = CreateWorkerPool();
         workerPool.StartWorker();
         workerPool.TryPost(0, CreateItemMessage("game-1", "ship1", "Ship", new[] { 1, 2 }, new[] { 0, 1 }));
-        ConditionWaiter.WaitUntil(() => workerPool.TryGetGameScope(0, "game-1")?.Contains("ship1") == true);
+        Assert.True(ConditionWaiter.WaitUntil(() => workerPool.TryGetGameScope(0, "game-1")?.Contains("ship1") == true));
         var shutdownCoordinator = new ServerShutdownCoordinator(
             workerPool,
             _snapshotStore,
@@ -47,7 +47,7 @@ public class ServerShutdownCoordinatorTests
         var workerPool = CreateWorkerPool();
         workerPool.StartWorker();
         workerPool.TryPost(0, CreateItemMessage("game-1", "ship1", "Ship", new[] { 1, 2 }, new[] { 0, 1 }));
-        ConditionWaiter.WaitUntil(() => workerPool.TryGetGameScope(0, "game-1")?.Contains("ship1") == true);
+        Assert.True(ConditionWaiter.WaitUntil(() => workerPool.TryGetGameScope(0, "game-1")?.Contains("ship1") == true));
         workerPool.TryPost(0, new InboundMessage(0, "game-1", "system", ServerCommandNames.MigrateOut, """{"targetThreadId":5}"""));
         var shutdownCoordinator = new ServerShutdownCoordinator(
             workerPool,
@@ -99,7 +99,7 @@ public class ServerShutdownCoordinatorTests
         workerPool.TryPost(threadId, new InboundMessage(threadId, "game-await", "token", ServerCommandNames.CreateItem,
             """{"itemId":"item1","type":"Ship","position":[1,2],"speed":[3,4]}"""));
 
-        ConditionWaiter.WaitUntil(() => workerPool.TryGetGameScope(threadId, "game-await")?.Contains("item1") == true);
+        Assert.True(ConditionWaiter.WaitUntil(() => workerPool.TryGetGameScope(threadId, "game-await")?.Contains("item1") == true));
 
         var coordinator = new ServerShutdownCoordinator(
             workerPool,
@@ -117,7 +117,7 @@ public class ServerShutdownCoordinatorTests
     }
 
     [Fact]
-    public void ServerShutdownCoordinator_Restart_SealsAndResumesAcceptance()
+    public void Restart_RestoresSavedGamesBeforeResumingAcceptance()
     {
         var writer = new RecordingMessageWriter();
         var primaryRouter = new PrimaryRouter([writer], new ReshardingTable(1));
@@ -127,21 +127,30 @@ public class ServerShutdownCoordinatorTests
             primaryRouter);
 
         var workerPool = CreateWorkerPool();
+        workerPool.AttachRouter(primaryRouter);
+        var oldThread = workerPool.StartWorker();
+        Assert.True(workerPool.TryPost(oldThread, CreateItemMessage("game-1", "ship1", "Ship", [1, 2], [3, 4])));
 
         var coordinator = new ServerShutdownCoordinator(
             workerPool,
-            new InMemorySnapshotStore(),
+            _snapshotStore,
             TimeProvider.System,
             TimeSpan.FromSeconds(2),
             endpoint);
 
-        Assert.False(endpoint.IsAcceptanceSealed);
+        try
+        {
+            coordinator.Restart();
 
-        coordinator.SealAcceptance();
-        Assert.True(endpoint.IsAcceptanceSealed);
-
-        coordinator.Restart();
-        Assert.False(endpoint.IsAcceptanceSealed);
+            var restartedThread = Assert.Single(workerPool.CollectStatistics()).ThreadId;
+            Assert.NotEqual(oldThread, restartedThread);
+            Assert.True(workerPool.TryGetGameScope(restartedThread, "game-1")?.Contains("ship1"));
+            Assert.False(endpoint.IsAcceptanceSealed);
+        }
+        finally
+        {
+            workerPool.StopAll();
+        }
     }
 
     [Fact]
@@ -174,7 +183,7 @@ public class ServerShutdownCoordinatorTests
         return new WorkerPool(
             GameWorkerSettings.CreateDefault(),
             new FixedTimeProvider(TestTimestamp),
-            NullGameTerminationObserver.Instance,
+            new NullGameTerminationObserver(),
             new JsonServerCommandDeserializer(new FixedTimeProvider(TestTimestamp)),
             new DefaultGameFactory(),
             new JsonServerSnapshotCodec(),

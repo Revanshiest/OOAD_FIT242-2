@@ -2,6 +2,7 @@ namespace GameServer.Games.Pipeline;
 
 using global::Game;
 using global::Game.Commands;
+using global::Game.IoC;
 
 public sealed class MoveGameItemCommand : ICommand
 {
@@ -19,16 +20,10 @@ public sealed class MoveGameItemCommand : ICommand
     public void Execute()
     {
         var item = _scope.GetItem(_itemId);
-        IMovingObject movingObject;
-
-        try
-        {
-            movingObject = Ioc.Resolve<IMovingObject>(GameServer.IoC.RegisterIoCDependencyServerItemAdapters.AdapterDependencyKey, item);
-        }
-        catch
-        {
-            movingObject = item as IMovingObject ?? new GameItemMovingObjectAdapter(item);
-        }
+        var movingObject = OptionalIocDependency.Resolve<IMovingObject>(
+            GameServer.IoC.RegisterIoCDependencyServerItemAdapters.AdapterDependencyKey, item)
+            ?? item as IMovingObject
+            ?? new GameItemMovingObjectAdapter(item.RequireMutable());
 
         new MoveCommand(movingObject).Execute();
     }

@@ -4,7 +4,6 @@ using GameServer.Messaging;
 using GameServer.Resharding;
 using GameServer.Routing;
 using GameServer.Workers;
-using Game.Tests.Server;
 
 namespace Game.Tests.Server.Endpoints;
 
@@ -13,6 +12,40 @@ public class EndpointSecurityTests
     private const string ValidAuthToken = "secret";
     private static readonly DateTimeOffset TestTimestamp = new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
     private readonly FixedTimeProvider _timeProvider = new(TestTimestamp);
+
+    [Fact]
+    public async Task SealAcceptance_PreventsAnInFlightRequestFromEnqueuingAfterSeal()
+    {
+        using var checkStarted = new ManualResetEventSlim();
+        using var continueCheck = new ManualResetEventSlim();
+        var input = new BoundedMessageQueue<InboundMessage>(1);
+        var endpoint = new Endpoint(new WhitelistTokenAuthenticator(["secret"]), new InboundMessageParser(),
+            new PrimaryRouter([input], new ReshardingTable(1)), new PermissiveRateLimiter(), _timeProvider, [message =>
+            {
+                checkStarted.Set();
+                if (!continueCheck.Wait(TimeSpan.FromSeconds(5)))
+                {
+                    throw new TimeoutException("Admission check did not resume.");
+                }
+
+                return null;
+            }]);
+        var request = Task.Run(() => endpoint.Accept(BuildMovePayload("game-1")));
+
+        try
+        {
+            Assert.True(checkStarted.Wait(TimeSpan.FromSeconds(5)));
+            endpoint.SealAcceptance();
+        }
+        finally
+        {
+            continueCheck.Set();
+        }
+
+        var result = await request;
+        Assert.Equal(EndpointRejectionReason.ServerStopping, result.RejectionReason);
+        Assert.Empty(input.DrainAllAvailable());
+    }
 
     [Fact]
     public void Accept_RejectsOversizedPayload()
@@ -132,6 +165,24 @@ public class EndpointSecurityTests
         Assert.True(endpointResponse.Accepted);
     }
 
+    [Fact]
+    public void Accept_UsesRegisteredAdmissionRuleBeforeSpendingRateLimit()
+    {
+        var target = new BoundedMessageQueue<InboundMessage>(16);
+        var endpoint = new Endpoint(
+            new WhitelistTokenAuthenticator([ValidAuthToken]),
+            new InboundMessageParser(),
+            new PrimaryRouter([target], new ReshardingTable(1)),
+            new CommandRateLimiter(1, 0),
+            _timeProvider,
+            [message => message.CommandName == "Move" ? EndpointRejectionReason.ForbiddenCommand : null]);
+        var move = BuildMovePayload("game-1");
+
+        Assert.Equal(EndpointRejectionReason.ForbiddenCommand, endpoint.Accept(move).RejectionReason);
+        Assert.True(endpoint.Accept(move.Replace("Move", "CreateItem", StringComparison.Ordinal)).Accepted);
+        Assert.Equal(1, target.PendingCount);
+    }
+
     private Endpoint CreatePermissiveEndpoint(IReadOnlyList<IMessageQueueWriter<InboundMessage>>? targetWriters = null)
     {
         var writers = targetWriters ?? [new BoundedMessageQueue<InboundMessage>(16)];
@@ -140,7 +191,7 @@ public class EndpointSecurityTests
             new WhitelistTokenAuthenticator([ValidAuthToken]),
             new InboundMessageParser(),
             new PrimaryRouter(writers, new ReshardingTable(Math.Max(writers.Count, 1))),
-            PermissiveRateLimiter.Instance,
+            new PermissiveRateLimiter(),
             _timeProvider);
     }
 

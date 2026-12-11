@@ -1,6 +1,3 @@
-using Game;
-using Game.Commands;
-using Game.IoC;
 using GameServer.IoC;
 using GameServer.Messaging;
 using GameServer.Routing;
@@ -69,17 +66,17 @@ public class PrimaryRouterTests
         var reshardingTable = new ReshardingTable(2);
         var primaryRouter = new PrimaryRouter([firstWorkerQueue, secondWorkerQueue], reshardingTable);
 
-        var target1 = primaryRouter.ResolveTarget(0, "game-100");
-        Assert.Equal(0, target1.ThreadId);
-        Assert.Same(firstWorkerQueue, target1.Writer);
+        var first = primaryRouter.TryDispatch(new InboundMessage(0, "game-100", "token", "Move", "{}"));
+        var second = primaryRouter.TryDispatch(new InboundMessage(1, "game-100", "token", "Move", "{}"));
+        var third = primaryRouter.TryDispatch(new InboundMessage(999, "game-100", "token", "Move", "{}"));
 
-        var target2 = primaryRouter.ResolveTarget(1, "game-100");
-        Assert.Equal(0, target2.ThreadId);
-        Assert.Same(firstWorkerQueue, target2.Writer);
-
-        var target3 = primaryRouter.ResolveTarget(999, "game-100");
-        Assert.Equal(0, target3.ThreadId);
-        Assert.Same(firstWorkerQueue, target3.Writer);
+        Assert.All(new[] { first, second, third }, result =>
+        {
+            Assert.True(result.IsEnqueued);
+            Assert.Equal(0, result.ThreadId);
+        });
+        Assert.Equal(3, firstWorkerQueue.WrittenMessages.Count);
+        Assert.Empty(secondWorkerQueue.WrittenMessages);
     }
 
     [Fact]
@@ -109,9 +106,9 @@ public class PrimaryRouterTests
         var router = new PrimaryRouter(_recordingWriters.ToList(), table);
         router.UnregisterWorker(0);
 
-        var target = router.ResolveTarget(0, "game-a");
+        var target = router.TryDispatch(new InboundMessage(0, "game-a", "token", "Move", "{}"));
         Assert.Equal(1, target.ThreadId);
-        Assert.Same(_recordingWriters[1], target.Writer);
+        Assert.True(target.IsEnqueued);
         Assert.Equal(1, table.ResolveRoute("game-a"));
 
         var third = new RecordingMessageWriter();
@@ -140,11 +137,26 @@ public class PrimaryRouterTests
     }
 
     [Fact]
-    public void ResolveTarget_ConcurrentFirstRequestsKeepOneGameOnOneWorker()
+    public void TryDispatch_DoesNotPinGameWhenInputQueueIsFull()
+    {
+        var input = new BoundedMessageQueue<InboundMessage>(1);
+        var message = new InboundMessage(0, "queued-game", "token", "Move", "{}");
+        Assert.True(input.TryWrite(message));
+        var routes = new ReshardingTable(1);
+        var router = new PrimaryRouter([input], routes);
+
+        var rejected = router.TryDispatch(message with { GameId = "new-game" });
+
+        Assert.False(rejected.IsEnqueued);
+        Assert.Null(routes.ResolveRoute("new-game"));
+    }
+
+    [Fact]
+    public void TryDispatch_ConcurrentFirstRequestsKeepOneGameOnOneWorker()
     {
         var router = CreateRouter();
-        var targets = new RouteTarget[100];
-        Parallel.For(0, targets.Length, index => targets[index] = router.ResolveTarget(index, "game"));
+        var targets = new MessageDispatchResult[100];
+        Parallel.For(0, targets.Length, index => targets[index] = router.TryDispatch(new InboundMessage(index, "game", "token", "Move", "{}")));
 
         Assert.All(targets, target => Assert.Equal(targets[0].ThreadId, target.ThreadId));
     }
@@ -152,9 +164,7 @@ public class PrimaryRouterTests
     [Fact]
     public void PrimaryRouter_Create_ResolvesViaServerRouterCreateStrategy_WhenRegisteredInIoC()
     {
-        new InitCommand().Execute();
-        var testScope = Ioc.Resolve<object>("IoC.Scope.Create");
-        Ioc.Resolve<ICommand>("IoC.Scope.Current.Set", testScope).Execute();
+        using var testScope = IoCTestScope.Initialize();
 
         new RegisterIoCDependencyServerRouter().Execute();
 
@@ -179,7 +189,7 @@ public class PrimaryRouterTests
         var writer = new RecordingMessageWriter();
         var router = new PrimaryRouter([writer], mockTable);
 
-        var target = router.ResolveTarget(0, "game-res");
+        var target = router.TryDispatch(new InboundMessage(0, "game-res", "token", "Move", "{}"));
 
         Assert.Equal(0, target.ThreadId);
         Assert.True(mockTable.ResolveRouteCalled);

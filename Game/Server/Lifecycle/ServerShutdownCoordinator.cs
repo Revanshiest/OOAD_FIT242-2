@@ -3,9 +3,8 @@ namespace GameServer.Lifecycle;
 using GameServer.Endpoint;
 using GameServer.Messaging;
 using GameServer.Resharding;
+using GameServer.Routing;
 using GameServer.Scaling;
-
-public sealed record ServerShutdownResult(bool CompletedGracefully, int SavedSnapshotCount);
 
 public sealed class ServerShutdownCoordinator : IServerShutdownCoordinator
 {
@@ -15,6 +14,7 @@ public sealed class ServerShutdownCoordinator : IServerShutdownCoordinator
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _softStopTimeout;
     private readonly IEndpoint? _endpoint;
+    private readonly ISnapshotCodec _snapshotCodec;
 
     public ServerShutdownCoordinator(
         IWorkerPool workerPool,
@@ -30,7 +30,8 @@ public sealed class ServerShutdownCoordinator : IServerShutdownCoordinator
         ISnapshotStore snapshotStore,
         TimeProvider timeProvider,
         TimeSpan softStopTimeout,
-        IEndpoint? endpoint)
+        IEndpoint? endpoint,
+        ISnapshotCodec? snapshotCodec = null)
     {
         ArgumentNullException.ThrowIfNull(workerPool);
         ArgumentNullException.ThrowIfNull(snapshotStore);
@@ -42,6 +43,7 @@ public sealed class ServerShutdownCoordinator : IServerShutdownCoordinator
         _timeProvider = timeProvider;
         _softStopTimeout = softStopTimeout;
         _endpoint = endpoint;
+        _snapshotCodec = snapshotCodec ?? new JsonServerSnapshotCodec();
     }
 
     public void SealAcceptance()
@@ -52,19 +54,28 @@ public sealed class ServerShutdownCoordinator : IServerShutdownCoordinator
     public ServerShutdownResult SoftStop()
     {
         _endpoint?.SealAcceptance();
-        RequestWorkersSeal();
-
-        var shutdownDeadline = _timeProvider.GetUtcNow() + _softStopTimeout;
-
-        while (_timeProvider.GetUtcNow() < shutdownDeadline && !AreAllWorkersDrained())
+        var started = _timeProvider.GetTimestamp();
+        var waitingForSeal = _workerPool.CollectStatistics().Select(worker => worker.ThreadId).ToHashSet();
+        try
         {
-            Thread.Sleep(PollInterval);
+            do
+            {
+                RequestWorkersSeal(waitingForSeal);
+                if (waitingForSeal.Count == 0 && AreAllWorkersDrained())
+                {
+                    return new ServerShutdownResult(true, _snapshotStore.SavedSnapshotCount);
+                }
+
+                Thread.Sleep(PollInterval);
+            }
+            while (_timeProvider.GetElapsedTime(started) < _softStopTimeout);
+
+            return new ServerShutdownResult(false, _snapshotStore.SavedSnapshotCount);
         }
-
-        var completedGracefully = AreAllWorkersDrained();
-        _workerPool.StopAll();
-
-        return new ServerShutdownResult(completedGracefully, _snapshotStore.SavedSnapshotCount);
+        finally
+        {
+            _workerPool.StopAll();
+        }
     }
 
     public ServerShutdownResult HardStop()
@@ -77,19 +88,78 @@ public sealed class ServerShutdownCoordinator : IServerShutdownCoordinator
 
     public ServerShutdownResult Restart()
     {
+        int workerCount = Math.Max(1, _workerPool.WorkerCount);
         var stopResult = SoftStop();
-        _endpoint?.ResumeAcceptance();
-        return stopResult;
+        if (!stopResult.CompletedGracefully)
+        {
+            return stopResult;
+        }
+
+        try
+        {
+            var threadIds = Enumerable.Range(0, workerCount).Select(_ => _workerPool.StartWorker()).ToArray();
+            var restorations = _snapshotStore.LoadAll()
+                .Select((snapshot, index) => (Snapshot: snapshot, ThreadId: threadIds[index % threadIds.Length]));
+            foreach (var (snapshot, threadId) in restorations)
+            {
+                RestoreOnWorker(snapshot, threadId);
+            }
+
+            _endpoint?.ResumeAcceptance();
+            return stopResult;
+        }
+        catch
+        {
+            _workerPool.StopAll();
+            throw;
+        }
     }
 
-    private void RequestWorkersSeal()
+    private void RestoreOnWorker(GameSnapshot snapshot, int threadId)
     {
-        _workerPool
-            .CollectStatistics()
-            .ToList()
-            .ForEach(statistics => _workerPool.TryPost(
-                statistics.ThreadId,
-                new InboundMessage(statistics.ThreadId, string.Empty, "system", ServerCommandNames.TickMarker, "{}")));
+        var receipt = new TransferReceipt();
+        var request = new InboundMessage(
+            threadId, snapshot.GameId, "system", ServerCommandNames.MigrateIn, _snapshotCodec.Serialize(snapshot))
+        {
+            TransferReceipt = receipt
+        };
+        var started = _timeProvider.GetTimestamp();
+        while (!_workerPool.TryPost(threadId, request))
+        {
+            WaitForRestoreProgress(started, snapshot.GameId);
+        }
+
+        while (!receipt.IsAccepted)
+        {
+            if (receipt.IsRejected)
+            {
+                throw new InvalidOperationException($"Worker rejected snapshot restoration: gameId={snapshot.GameId}.");
+            }
+            WaitForRestoreProgress(started, snapshot.GameId);
+        }
+
+        (_workerPool as IGameRoutePublisher)?.PublishRoute(snapshot.GameId, threadId);
+    }
+
+    private void WaitForRestoreProgress(long started, string gameId)
+    {
+        if (_timeProvider.GetElapsedTime(started) >= _softStopTimeout)
+        {
+            throw new TimeoutException($"Snapshot restoration timed out: gameId={gameId}.");
+        }
+        Thread.Sleep(PollInterval);
+    }
+
+    private void RequestWorkersSeal(HashSet<int> waitingForSeal)
+    {
+        foreach (var threadId in waitingForSeal.ToArray())
+        {
+            if (_workerPool.TryPost(threadId, new InboundMessage(
+                threadId, string.Empty, "system", ServerCommandNames.TickMarker, "{}")))
+            {
+                waitingForSeal.Remove(threadId);
+            }
+        }
     }
 
     private bool AreAllWorkersDrained()

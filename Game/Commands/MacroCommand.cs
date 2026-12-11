@@ -6,11 +6,15 @@ public class MacroCommand : ICommand
 
     public MacroCommand(ICommand[] commands)
     {
-        _commands = commands;
+        ArgumentNullException.ThrowIfNull(commands);
+        _commands = [.. commands];
     }
 
-    public void Execute()
+    public virtual void Execute()
     {
-        _commands.ToList().ForEach(command => command.Execute());
+        foreach (var command in _commands)
+        {
+            command.Execute();
+        }
     }
 }

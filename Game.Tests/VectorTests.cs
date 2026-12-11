@@ -1,4 +1,3 @@
-using Game;
 
 namespace Game.Tests;
 
@@ -119,11 +118,28 @@ public class VectorTests
     }
 
     [Fact]
-    public void GetHashCode_ReturnsNonZero()
+    public void GetHashCode_EqualVectorsCanBeUsedAsSameKey()
     {
-        Vector v1 = new Vector(new int[] { 1, 2 });
-        int hashCode = v1.GetHashCode();
-        Assert.NotEqual(0, hashCode);
+        var vectors = new HashSet<Vector> { new([1, 2]) };
+
+        Assert.Contains(new Vector([1, 2]), vectors);
+    }
+
+    [Fact]
+    public void Coordinates_CannotChangeVectorAfterConstruction()
+    {
+        int[] source = [1, 2];
+        var vector = new Vector(source);
+        source[0] = 100;
+
+        Assert.Equal(1, vector.Coordinates[0]);
+        Assert.Throws<NotSupportedException>(() => ((IList<int>)vector.Coordinates)[0] = 100);
+    }
+
+    [Fact]
+    public void Addition_RejectsCoordinateOverflow()
+    {
+        Assert.Throws<OverflowException>(() => new Vector([int.MaxValue, 0]) + new Vector([1, 0]));
     }
 
     [Fact]

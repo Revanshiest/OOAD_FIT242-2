@@ -61,6 +61,11 @@ public sealed class GameWorkerSettings
 
     private static void ValidateMinimum(double fieldValue, double minimumValue, string fieldName)
     {
+        if (!double.IsFinite(fieldValue))
+        {
+            throw new ArgumentOutOfRangeException(fieldName, fieldValue, "Value must be finite.");
+        }
+
         ArgumentOutOfRangeException.ThrowIfLessThan(fieldValue, minimumValue, fieldName);
     }
 }

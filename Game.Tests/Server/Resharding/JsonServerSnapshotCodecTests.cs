@@ -1,4 +1,3 @@
-using Game;
 using GameServer.Games;
 using GameServer.Messaging;
 using GameServer.Resharding;
@@ -100,7 +99,7 @@ public class JsonServerSnapshotCodecTests
         var scheduler = new PriorityRoundRobinScheduler(
             GameWorkerSettings.CreateDefault(),
             new CommandRateLimiter(16, 64),
-            NullGameTerminationObserver.Instance);
+            new NullGameTerminationObserver());
         var snapshotStore = new InMemorySnapshotStore();
         var supportServices = new GameWorkerSupportServices(
             new JsonServerSnapshotCodec(),
@@ -126,7 +125,7 @@ public class JsonServerSnapshotCodecTests
         game.Scope.Register("player1", item);
 
         scheduler.Register(game);
-        worker.SecondaryRouter.RegisterRecipient("game-types", game);
+        worker.SecondaryRouter.RegisterGame(game);
 
         inputQueue.TryWrite(new InboundMessage(0, string.Empty, "system", ServerCommandNames.TickMarker, "{}"));
         worker.ExecuteCycle(testTimestamp);
@@ -138,7 +137,7 @@ public class JsonServerSnapshotCodecTests
         var targetScheduler = new PriorityRoundRobinScheduler(
             GameWorkerSettings.CreateDefault(),
             new CommandRateLimiter(16, 64),
-            NullGameTerminationObserver.Instance);
+            new NullGameTerminationObserver());
         var targetWorker = new GameWorker(
             targetInputQueue,
             targetScheduler,

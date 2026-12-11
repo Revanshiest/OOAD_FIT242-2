@@ -4,7 +4,6 @@ using GameServer.Resharding;
 using GameServer.Routing;
 using GameServer.Scaling;
 using GameServer.Workers;
-using Game.Tests.Server.Resharding;
 using Xunit.Abstractions;
 
 namespace Game.Tests.Server.Load;
@@ -50,7 +49,8 @@ public class ServerLoadTests
 
         ReportMetrics("two-workers-shared-router", loadRunResult);
         Assert.Equal(loadRunResult.SentMessages, loadRunResult.ProcessedMessages);
-        Assert.True(workerPool.CollectStatistics().All(statistics => statistics.GameCount > 0));
+        Assert.Equal(2, loadRunResult.Workers.Count);
+        Assert.All(loadRunResult.Workers, statistics => Assert.True(statistics.GameCount > 0));
     }
 
     [Fact]
@@ -98,7 +98,7 @@ public class ServerLoadTests
         return new WorkerPool(
             ServerLoadTestHarness.CreateLoadTestSettings(),
             new FixedTimeProvider(TestTimestamp),
-            NullGameTerminationObserver.Instance,
+            new NullGameTerminationObserver(),
             countingDeserializer,
             new DefaultGameFactory(),
             new JsonServerSnapshotCodec(),

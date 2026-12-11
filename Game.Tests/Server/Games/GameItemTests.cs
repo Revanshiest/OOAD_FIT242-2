@@ -85,11 +85,11 @@ public class GameItemTests
         Assert.IsAssignableFrom<IMutableGameItem>(mutableItem);
         Assert.IsAssignableFrom<IGameItem>(mutableItem);
 
-        IGameItem readOnlyAsGameItem = new ReadOnlyGameItem(properties);
+        IReadOnlyGameItem readOnlyAsGameItem = new ReadOnlyGameItem(properties);
         var scope = new Scope();
         scope.Register("obs1", readOnlyAsGameItem);
         Assert.True(scope.Contains("obs1"));
         Assert.Equal(new Vector([100, 200]), scope.GetItem("obs1").GetProperty("Position"));
-        Assert.Throws<NotSupportedException>(() => scope.GetItem("obs1").SetProperty("Position", new Vector([0, 0])));
+        Assert.IsNotAssignableFrom<IMutableGameItem>(scope.GetItem("obs1"));
     }
 }

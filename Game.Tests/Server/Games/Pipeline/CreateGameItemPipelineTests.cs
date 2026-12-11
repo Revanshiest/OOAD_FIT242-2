@@ -6,6 +6,16 @@ namespace Game.Tests.Server.Games.Pipeline;
 public class CreateGameItemPipelineTests
 {
     [Fact]
+    public void Execute_DoesNotPublishItem_WhenRequiredPositionIsMissing()
+    {
+        var scope = new Scope();
+        var specification = new GameItemCreationSpecification("ship1", "Ship", null!, new Vector([0, 1]));
+
+        Assert.Throws<ArgumentNullException>(() => new CreateGameItemMacroCommand(scope, specification).Execute());
+        Assert.False(scope.Contains("ship1"));
+    }
+
+    [Fact]
     public void Build_ExecutedAsSingleMacro_CreatesItemThroughAllFourPipelineSteps()
     {
         var scope = new Scope();

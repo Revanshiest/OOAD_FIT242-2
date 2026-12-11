@@ -1,8 +1,6 @@
 namespace Game.Tests.Server.Games.Pipeline;
 
 using Game;
-using Game.Commands;
-using Game.IoC;
 using GameServer.Games;
 using GameServer.Games.Pipeline;
 using GameServer.IoC;
@@ -27,9 +25,7 @@ public class MoveGameItemCommandTests
     [Fact]
     public void MoveGameItemCommand_ResolvesIMovingObject_FromIoC()
     {
-        new InitCommand().Execute();
-        var testScope = Ioc.Resolve<object>("IoC.Scope.Create");
-        Ioc.Resolve<ICommand>("IoC.Scope.Current.Set", testScope).Execute();
+        using var testScope = IoCTestScope.Initialize();
 
         var scope = new Scope();
         var item = new GameItem();

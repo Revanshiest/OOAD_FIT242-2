@@ -2,7 +2,6 @@ namespace Game.Tests.Server.Workers;
 
 using Game;
 using Game.Commands;
-using Game.IoC;
 using GameServer.Games;
 using GameServer.Games.Pipeline;
 using GameServer.IoC;
@@ -103,9 +102,7 @@ public class JsonServerCommandDeserializerTests
     [Fact]
     public void Deserializer_UsesGamesCreateItemStrategy_WhenRegisteredInIoC()
     {
-        new InitCommand().Execute();
-        var testScope = Ioc.Resolve<object>("IoC.Scope.Create");
-        Ioc.Resolve<ICommand>("IoC.Scope.Current.Set", testScope).Execute();
+        using var testScope = IoCTestScope.Initialize();
 
         new RegisterIoCDependencyGameItemPipeline().Execute();
 
@@ -133,6 +130,7 @@ public class JsonServerCommandDeserializerTests
     [Fact]
     public void JsonServerCommandDeserializer_AllowsCustomCommands_AndIoCResolution()
     {
+        using var testScope = IoCTestScope.Initialize();
         var deserializer = new JsonServerCommandDeserializer();
         var game = new Game("game-1", GamePriority.Normal, new Scope());
 
@@ -157,6 +155,35 @@ public class JsonServerCommandDeserializerTests
         var fireCmd = deserializer.Deserialize(fireMessage, game);
         fireCmd.Execute();
         Assert.True(iocCommandExecuted);
+    }
+
+    [Fact]
+    public void Deserialize_CommandCanReadJsonArgumentsWhenExecutedLater()
+    {
+        var game = new Game("game-1", GamePriority.Normal, new Scope());
+        var message = new InboundMessage(0, game.GameId, "token", "ReadArgs", """{"amount":7}""");
+        var amount = 0;
+        _deserializer.RegisterCommandFactory("ReadArgs",
+            (arguments, _) => new ActionCommand(() => amount = arguments.GetProperty("amount").GetInt32()));
+
+        var command = _deserializer.Deserialize(message, game);
+        command.Execute();
+
+        Assert.Equal(7, amount);
+    }
+
+    [Fact]
+    public void Deserialize_DoesNotFallbackWhenRegisteredIoCCommandFactoryFails()
+    {
+        using var testScope = IoCTestScope.Initialize();
+        var game = new Game("game-1", GamePriority.Normal, new Scope());
+        var message = new InboundMessage(0, game.GameId, "token", "Probe", "{}");
+        var failure = new InvalidOperationException("Command factory failed.");
+        Ioc.Resolve<ICommand>("IoC.Register", "Server.Commands.Probe", (Func<object[], object>)(_ => throw failure)).Execute();
+        Ioc.Resolve<ICommand>("IoC.Register", "Server.CommandFactory.Probe",
+            (Func<object[], object>)(_ => (Func<System.Text.Json.JsonElement, Game, ICommand>)((_, _) => new EmptyCommand()))).Execute();
+
+        Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => _deserializer.Deserialize(message, game)));
     }
 
     private sealed class ActionCommand(Action action) : ICommand

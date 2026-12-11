@@ -1,11 +1,11 @@
 namespace Game.Tests.Server.Load;
 
 using System.Diagnostics;
+using System.Text.Json;
 using GameServer.Endpoint;
 using GameServer.Messaging;
 using GameServer.Scaling;
 using GameServer.Workers;
-using Game.Tests.Server.Resharding;
 
 public static class ServerLoadTestHarness
 {
@@ -34,32 +34,36 @@ public static class ServerLoadTestHarness
         var totalMessageCount = ProducerCount * MessagesPerProducer;
         var loadStopwatch = Stopwatch.StartNew();
 
-        var producers = Enumerable
-            .Range(0, ProducerCount)
-            .Select(producerIndex => Task.Run(() => ProduceMessages(endpointFactory(producerIndex), producerIndex)))
-            .ToArray();
-
-        await Task.WhenAll(producers);
-
-        var allMessagesProcessed = SpinWait.SpinUntil(
-            () => countingDeserializer.DeserializedCount >= totalMessageCount,
-            ProcessingCompletionTimeoutMilliseconds);
-        loadStopwatch.Stop();
-
-        workerPool.StopAll();
-
-        if (!allMessagesProcessed)
+        try
         {
-            throw new TimeoutException($"Only {countingDeserializer.DeserializedCount} of {totalMessageCount} messages were processed within the timeout.");
+            var producers = Enumerable
+                .Range(0, ProducerCount)
+                .Select(producerIndex => Task.Run(() => ProduceMessages(endpointFactory(producerIndex), producerIndex)))
+                .ToArray();
+
+            await Task.WhenAll(producers);
+
+            var allMessagesProcessed = SpinWait.SpinUntil(
+                () => countingDeserializer.ExecutedCount >= totalMessageCount,
+                ProcessingCompletionTimeoutMilliseconds);
+            loadStopwatch.Stop();
+            if (!allMessagesProcessed)
+            {
+                throw new TimeoutException($"Load execution timed out: actual={countingDeserializer.ExecutedCount}, expected={totalMessageCount}.");
+            }
+
+            var elapsedTotalSeconds = loadStopwatch.Elapsed.TotalSeconds;
+            return new LoadRunResult(
+                totalMessageCount,
+                countingDeserializer.ExecutedCount,
+                elapsedTotalSeconds,
+                totalMessageCount / elapsedTotalSeconds,
+                workerPool.CollectStatistics());
         }
-
-        var elapsedTotalSeconds = loadStopwatch.Elapsed.TotalSeconds;
-
-        return new LoadRunResult(
-            totalMessageCount,
-            countingDeserializer.DeserializedCount,
-            elapsedTotalSeconds,
-            totalMessageCount / elapsedTotalSeconds);
+        finally
+        {
+            workerPool.StopAll();
+        }
     }
 
     private static void ProduceMessages(Endpoint endpoint, int producerIndex)
@@ -85,9 +89,13 @@ public static class ServerLoadTestHarness
     {
         var gameNumber = (producerIndex * MessagesPerProducer + sequenceNumber) % GameCount;
 
-        return string.Concat(
-            "{\"key\":", producerIndex.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            ",\"id\":\"game-", gameNumber.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            "\",\"token\":\"secret\",\"command\":\"Move\",\"args\":{\"itemId\":\"ship1\"}}");
+        return JsonSerializer.Serialize(new
+        {
+            key = gameNumber,
+            id = $"game-{gameNumber}",
+            token = "secret",
+            command = ServerCommandNames.CreateItem,
+            args = new { itemId = $"ship-{producerIndex}-{sequenceNumber}", type = "Ship", position = new[] { 0, 0 }, speed = new[] { 1, 1 } }
+        });
     }
 }

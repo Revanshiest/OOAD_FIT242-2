@@ -23,9 +23,7 @@ public sealed class ReshardingTable : IReshardingTable
 
     public void SetRoute(string gameId, int threadId)
     {
-        _ = !string.IsNullOrWhiteSpace(gameId)
-            ? 0
-            : throw new ArgumentException("Game ID cannot be null or whitespace.", nameof(gameId));
+        global::Game.ArgumentValidation.RequireNonBlank(gameId, "Game ID cannot be null or whitespace.");
 
         var currentThreadCount = Volatile.Read(ref _threadCount);
         ArgumentOutOfRangeException.ThrowIfNegative(threadId, nameof(threadId));
@@ -36,9 +34,7 @@ public sealed class ReshardingTable : IReshardingTable
 
     public void RemoveRoute(string gameId)
     {
-        _ = !string.IsNullOrWhiteSpace(gameId)
-            ? 0
-            : throw new ArgumentException("Game ID cannot be null or whitespace.", nameof(gameId));
+        global::Game.ArgumentValidation.RequireNonBlank(gameId, "Game ID cannot be null or whitespace.");
 
         _threadIdByGameId.TryRemove(gameId, out _);
     }
@@ -55,12 +51,11 @@ public sealed class ReshardingTable : IReshardingTable
     {
         var routesToRemove = _threadIdByGameId
             .Where(pair => pair.Value == threadId)
-            .Select(pair => pair.Key)
             .ToList();
 
-        foreach (var gameId in routesToRemove)
+        foreach (var route in routesToRemove)
         {
-            _threadIdByGameId.TryRemove(gameId, out _);
+            _threadIdByGameId.TryRemove(route);
         }
     }
 

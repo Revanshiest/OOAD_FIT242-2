@@ -4,6 +4,6 @@ public sealed class SetGameItemVelocityCommand(IScope scope, GameItemCreationSpe
 {
     public void Execute()
     {
-        scope.GetItem(specification.ItemId).SetProperty(GameItemProperty.Speed, specification.Speed);
+        scope.GetItem(specification.ItemId).RequireMutable().SetProperty(GameItemProperty.Speed, specification.Speed);
     }
 }

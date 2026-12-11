@@ -1,14 +1,11 @@
-using System.Linq.Expressions;
-using Game.IoC;
+using global::Game.IoC;
 using GameServer.Messaging;
 using GameServer.Resharding;
 
 namespace GameServer.Routing;
 
-public sealed class PrimaryRouter : IRouter
+public sealed class PrimaryRouter : IRouter, IMessageRouter
 {
-    private static readonly Func<IReshardingTable, string, int, int> RouteCacher = CompileRouteCacher();
-
     private readonly IReshardingTable _reshardingTable;
     private readonly List<IMessageQueueWriter<InboundMessage>?> _writersByThreadId;
     private readonly GeneratedRouterDispatcher _hashDispatcher;
@@ -21,9 +18,10 @@ public sealed class PrimaryRouter : IRouter
         ArgumentNullException.ThrowIfNull(writersByThreadId);
         ArgumentNullException.ThrowIfNull(reshardingTable);
 
-        _ = writersByThreadId.Count > 0
-            ? 0
-            : throw new ArgumentException("At least one worker writer is required.", nameof(writersByThreadId));
+        if (writersByThreadId.Count == 0)
+        {
+            throw new ArgumentException("At least one worker writer is required.", nameof(writersByThreadId));
+        }
 
         _writersByThreadId = writersByThreadId.Cast<IMessageQueueWriter<InboundMessage>?>().ToList();
         _reshardingTable = reshardingTable;
@@ -32,14 +30,9 @@ public sealed class PrimaryRouter : IRouter
 
     public static PrimaryRouter Create(IReadOnlyList<IMessageQueueWriter<InboundMessage>> writersByThreadId, int threadCount)
     {
-        try
-        {
-            return Ioc.Resolve<PrimaryRouter>(GameServer.IoC.RegisterIoCDependencyServerRouter.CreateRouterKey, writersByThreadId, threadCount);
-        }
-        catch
-        {
-            return new PrimaryRouter(writersByThreadId, new ReshardingTable(threadCount));
-        }
+        return OptionalIocDependency.Resolve<PrimaryRouter>(
+            GameServer.IoC.RegisterIoCDependencyServerRouter.CreateRouterKey, writersByThreadId, threadCount)
+            ?? new PrimaryRouter(writersByThreadId, new ReshardingTable(threadCount));
     }
 
     public IReshardingTable ReshardingTable => _reshardingTable;
@@ -70,13 +63,12 @@ public sealed class PrimaryRouter : IRouter
         lock (_syncLock)
         {
             var isValidThread = threadId >= 0 && threadId < _writersByThreadId.Count;
-            while (isValidThread)
+            if (isValidThread)
             {
                 _writersByThreadId[threadId] = null;
 
                 UpdateActiveWriters();
                 _reshardingTable.RemoveRoutesForThread(threadId);
-                break;
             }
         }
     }
@@ -84,10 +76,10 @@ public sealed class PrimaryRouter : IRouter
     private void UpdateActiveWriters()
     {
         var activeTargets = _writersByThreadId
-            .Select((writer, threadId) => (writer, threadId))
-            .Where(entry => entry.writer is not null)
-            .Select(entry => new RouteTarget(entry.threadId, entry.writer!))
+            .Select((writer, threadId) => writer is null ? null : new RouteTarget(threadId, writer))
+            .OfType<RouteTarget>()
             .ToArray();
+
         _hashDispatcher.UpdateTargets(activeTargets);
     }
 
@@ -95,30 +87,24 @@ public sealed class PrimaryRouter : IRouter
     {
         lock (_syncLock)
         {
-            var overrideId = _reshardingTable.ResolveRoute(gameId) ?? -1;
-            var target = _hashDispatcher.Dispatch(routingKey, overrideId);
-            var chosenThreadId = RouteCacher(_reshardingTable, gameId, target.ThreadId);
-            return _hashDispatcher.Dispatch(routingKey, chosenThreadId);
+            return _hashDispatcher.Dispatch(routingKey, _reshardingTable.ResolveRoute(gameId) ?? -1);
         }
     }
 
-    private static Func<IReshardingTable, string, int, int> CompileRouteCacher()
+    public MessageDispatchResult TryDispatch(InboundMessage message)
     {
-        var tableParam = Expression.Parameter(typeof(IReshardingTable), "table");
-        var gameIdParam = Expression.Parameter(typeof(string), "gameId");
-        var threadIdParam = Expression.Parameter(typeof(int), "threadId");
+        ArgumentNullException.ThrowIfNull(message);
+        ArgumentException.ThrowIfNullOrWhiteSpace(message.GameId);
+        lock (_syncLock)
+        {
+            var target = ResolveTarget(message.RoutingKey, message.GameId);
+            var isEnqueued = target.Writer.TryWrite(message);
+            if (isEnqueued)
+            {
+                _reshardingTable.GetOrAddRoute(message.GameId, target.ThreadId);
+            }
 
-        var isNullOrWhiteSpaceMethod = typeof(string).GetMethod(
-            nameof(string.IsNullOrWhiteSpace),
-            [typeof(string)])!;
-        var isInvalidId = Expression.Call(isNullOrWhiteSpaceMethod, gameIdParam);
-
-        var setRouteMethod = typeof(IReshardingTable).GetMethod(
-            nameof(IReshardingTable.GetOrAddRoute),
-            [typeof(string), typeof(int)])!;
-        var callSetRoute = Expression.Call(tableParam, setRouteMethod, gameIdParam, threadIdParam);
-
-        var body = Expression.Condition(isInvalidId, threadIdParam, callSetRoute);
-        return Expression.Lambda<Func<IReshardingTable, string, int, int>>(body, tableParam, gameIdParam, threadIdParam).Compile();
+            return new MessageDispatchResult(target.ThreadId, isEnqueued);
+        }
     }
 }

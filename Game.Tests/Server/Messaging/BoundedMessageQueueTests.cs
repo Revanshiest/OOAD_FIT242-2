@@ -280,7 +280,7 @@ public class BoundedMessageQueueTests
         const int capacity = 4;
         var queue = new BoundedMessageQueue<string>(capacity);
 
-        for (var i = 0; i < capacity; i++)
+        foreach (var i in Enumerable.Range(0, capacity))
         {
             Assert.True(queue.TryWrite($"item-{i}"));
         }

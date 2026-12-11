@@ -4,6 +4,6 @@ public sealed class SetGameItemPositionCommand(IScope scope, GameItemCreationSpe
 {
     public void Execute()
     {
-        scope.GetItem(specification.ItemId).SetProperty(GameItemProperty.Position, specification.Position);
+        scope.GetItem(specification.ItemId).RequireMutable().SetProperty(GameItemProperty.Position, specification.Position);
     }
 }

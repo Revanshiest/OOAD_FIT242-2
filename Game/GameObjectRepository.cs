@@ -8,10 +8,7 @@ public sealed class GameObjectRepository : IGameObjectRepository
 
     public IReadOnlyDictionary<string, object> Get(string gameObjectId)
     {
-        if (string.IsNullOrWhiteSpace(gameObjectId))
-        {
-            throw new ArgumentException("Game object identifier is required.", nameof(gameObjectId));
-        }
+        global::Game.ArgumentValidation.RequireNonBlank(gameObjectId, "Game object identifier is required.");
 
         if (!_gameObjects.TryGetValue(gameObjectId, out var gameObject))
         {
@@ -23,10 +20,7 @@ public sealed class GameObjectRepository : IGameObjectRepository
 
     public void Add(string gameObjectId, IReadOnlyDictionary<string, object> gameObject)
     {
-        if (string.IsNullOrWhiteSpace(gameObjectId))
-        {
-            throw new ArgumentException("Game object identifier is required.", nameof(gameObjectId));
-        }
+        global::Game.ArgumentValidation.RequireNonBlank(gameObjectId, "Game object identifier is required.");
 
         ArgumentNullException.ThrowIfNull(gameObject);
 

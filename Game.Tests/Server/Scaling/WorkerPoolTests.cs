@@ -72,6 +72,27 @@ public class WorkerPoolTests
     }
 
     [Fact]
+    public void StopWorker_RejectsStoppingAnUnmigratedGame()
+    {
+        var pool = CreateWorkerPool();
+        var threadId = pool.StartWorker();
+        try
+        {
+            Assert.True(pool.TryPost(threadId, CreateItemMessage("game-1", "ship1", "Ship", [1, 2], [3, 4])));
+            Assert.True(ConditionWaiter.WaitUntil(() => pool.TryGetGameScope(threadId, "game-1")?.Contains("ship1") == true));
+
+            Assert.Throws<InvalidOperationException>(() => pool.StopWorker(threadId));
+
+            Assert.Equal(1, pool.WorkerCount);
+            Assert.True(pool.TryGetGameScope(threadId, "game-1")?.Contains("ship1"));
+        }
+        finally
+        {
+            pool.StopAll();
+        }
+    }
+
+    [Fact]
     public void StartedWorkers_ExecuteClientCommands_AndReshardingTableStaysConsistentAfterMigration()
     {
         var workerPool = CreateWorkerPool();
@@ -152,7 +173,7 @@ public class WorkerPoolTests
         workerPool.TryPost(worker0, new InboundMessage(0, "game-scale", "token", ServerCommandNames.CreateItem,
             """{"itemId":"ship1","type":"Ship","position":[1,2],"speed":[3,4]}"""));
 
-        ConditionWaiter.WaitUntil(() => workerPool.TryGetGameScope(worker0, "game-scale")?.Contains("ship1") == true);
+        Assert.True(ConditionWaiter.WaitUntil(() => workerPool.TryGetGameScope(worker0, "game-scale")?.Contains("ship1") == true));
 
         workerPool.ScaleDownWorker(worker0, worker1, coordinator);
 
@@ -173,7 +194,7 @@ public class WorkerPoolTests
         var pool = new WorkerPool(
             GameWorkerSettings.CreateDefault(),
             TimeProvider.System,
-            NullGameTerminationObserver.Instance,
+            new NullGameTerminationObserver(),
             new JsonServerCommandDeserializer(),
             new DefaultGameFactory(),
             new JsonServerSnapshotCodec(),
@@ -195,31 +216,12 @@ public class WorkerPoolTests
         public int CreatedCount { get; private set; }
         private readonly DefaultWorkerHostFactory _defaultFactory = new();
 
-        public WorkerCell CreateWorkerCell(
-            int threadId,
-            GameWorkerSettings settings,
-            TimeProvider timeProvider,
-            IGameTerminationObserver terminationObserver,
-            IServerCommandDeserializer commandDeserializer,
-            IGameFactory gameFactory,
-            ISnapshotCodec snapshotCodec,
-            ITransitResolver transitResolver,
-            ITransitOverflowSink overflowSink,
-            ISnapshotStore snapshotStore)
+        public WorkerCell CreateWorkerCell(int threadId, WorkerHostConfiguration configuration)
         {
             CreatedCount++;
-            return _defaultFactory.CreateWorkerCell(
-                threadId,
-                settings,
-                timeProvider,
-                terminationObserver,
-                commandDeserializer,
-                gameFactory,
-                snapshotCodec,
-                transitResolver,
-                overflowSink,
-                snapshotStore);
+            return _defaultFactory.CreateWorkerCell(threadId, configuration);
         }
+
     }
 
     private WorkerPool CreateWorkerPool()
@@ -227,7 +229,7 @@ public class WorkerPoolTests
         return new WorkerPool(
             GameWorkerSettings.CreateDefault(),
             new FixedTimeProvider(TestTimestamp),
-            NullGameTerminationObserver.Instance,
+            new NullGameTerminationObserver(),
             new JsonServerCommandDeserializer(new FixedTimeProvider(TestTimestamp)),
             new DefaultGameFactory(),
             new JsonServerSnapshotCodec(),

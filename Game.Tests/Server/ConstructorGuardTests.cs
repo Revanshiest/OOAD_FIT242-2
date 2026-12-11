@@ -17,7 +17,7 @@ public class ConstructorGuardTests
             new PriorityRoundRobinScheduler(
                 GameWorkerSettings.CreateDefault(),
                 new CommandRateLimiter(16, 64),
-                NullGameTerminationObserver.Instance),
+                new NullGameTerminationObserver()),
             new JsonServerCommandDeserializer(TimeProvider.System),
             new DefaultGameFactory(),
             GameWorkerSettings.CreateDefault(),
@@ -46,7 +46,7 @@ public class ConstructorGuardTests
             : new PriorityRoundRobinScheduler(
                 GameWorkerSettings.CreateDefault(),
                 new CommandRateLimiter(16, 64),
-                NullGameTerminationObserver.Instance);
+                new NullGameTerminationObserver());
         var deserializer = nullParameterIndex == 2 ? null! : new JsonServerCommandDeserializer(TimeProvider.System);
         var factory = nullParameterIndex == 3 ? null! : new DefaultGameFactory();
         var settings = nullParameterIndex == 4 ? null! : GameWorkerSettings.CreateDefault();
@@ -62,9 +62,9 @@ public class ConstructorGuardTests
         var rateLimiter = new CommandRateLimiter(16, 64);
 
         Assert.Throws<ArgumentNullException>(() =>
-            new PriorityRoundRobinScheduler(null!, rateLimiter, NullGameTerminationObserver.Instance));
+            new PriorityRoundRobinScheduler(null!, rateLimiter, new NullGameTerminationObserver()));
         Assert.Throws<ArgumentNullException>(() =>
-            new PriorityRoundRobinScheduler(settings, null!, NullGameTerminationObserver.Instance));
+            new PriorityRoundRobinScheduler(settings, null!, new NullGameTerminationObserver()));
         Assert.Throws<ArgumentNullException>(() =>
             new PriorityRoundRobinScheduler(settings, rateLimiter, null!));
     }
@@ -83,7 +83,7 @@ public class ConstructorGuardTests
         var router = new PrimaryRouter(
             [new BoundedMessageQueue<InboundMessage>(16)],
             new ReshardingTable(1));
-        var rateLimiter = PermissiveRateLimiter.Instance;
+        var rateLimiter = new PermissiveRateLimiter();
         var timeProvider = TimeProvider.System;
 
         Assert.Throws<ArgumentNullException>(() =>
@@ -103,7 +103,7 @@ public class ConstructorGuardTests
     {
         var settings = GameWorkerSettings.CreateDefault();
         var timeProvider = TimeProvider.System;
-        var observer = NullGameTerminationObserver.Instance;
+        var observer = new NullGameTerminationObserver();
         var deserializer = new JsonServerCommandDeserializer(TimeProvider.System);
         var factory = new DefaultGameFactory();
         var codec = new JsonServerSnapshotCodec();
@@ -148,7 +148,7 @@ public class ConstructorGuardTests
         return new WorkerPool(
             GameWorkerSettings.CreateDefault(),
             TimeProvider.System,
-            NullGameTerminationObserver.Instance,
+            new NullGameTerminationObserver(),
             new JsonServerCommandDeserializer(TimeProvider.System),
             new DefaultGameFactory(),
             new JsonServerSnapshotCodec(),
