@@ -1,19 +1,14 @@
-using System.Reflection;
-using Game;
 using Game.AdapterGenerator;
 using Game.Commands;
 using Game.IoC;
-using Moq;
-using Xunit;
 
 namespace Game.Tests;
 
-public class AdapterGeneratorIntegrationTests
+public class AdapterGeneratorIntegrationTests : IDisposable
 {
-    public AdapterGeneratorIntegrationTests()
-    {
-        IoCTestScope.Initialize();
-    }
+    private readonly IoCTestScope _scope = IoCTestScope.Initialize();
+
+    public void Dispose() => _scope.Dispose();
 
     [Fact]
     public void GenerateAndRegister_RegistersAdapterForMoveCommand()
@@ -90,5 +85,31 @@ public class AdapterGeneratorIntegrationTests
         var adapter = Ioc.Resolve<object>(moveMetadata.AdapterDependencyKey, gameObject);
 
         Assert.NotNull(adapter);
+    }
+    [Fact]
+    public void GeneratedAdapter_ForwardsIndexerArgumentsAndValueToIoC()
+    {
+        var metadata = new CommandMetadata(typeof(MoveCommand), typeof(IIndexedItem), typeof(MoveCommand).GetConstructors()[0]);
+        var compiler = new RoslynAdapterCompiler();
+        var assembly = compiler.Compile(new AdapterSourceBuilder().BuildAdapterSource(metadata), [typeof(IIndexedItem).Assembly]);
+        var item = new Dictionary<string, object>();
+        var indexedValues = new Dictionary<int, string> { [1] = "one" };
+
+        Ioc.Resolve<ICommand>("IoC.Register", "Properties.Item",
+            (object[] arguments) => indexedValues[(int)arguments[1]]).Execute();
+        Ioc.Resolve<ICommand>("IoC.Register", "Properties.Item.Set",
+            (object[] arguments) => new SetIndexCommand(indexedValues, (int)arguments[1], (string)arguments[2])).Execute();
+
+        var instance = Activator.CreateInstance(assembly.GetType(metadata.AdapterClassName, throwOnError: true)!, item);
+        var adapter = Assert.IsAssignableFrom<IIndexedItem>(instance);
+        adapter[2] = "two";
+
+        Assert.Equal("one", adapter[1]);
+        Assert.Equal("two", indexedValues[2]);
+    }
+
+    private sealed class SetIndexCommand(Dictionary<int, string> values, int index, string value) : ICommand
+    {
+        public void Execute() => values[index] = value;
     }
 }

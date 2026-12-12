@@ -1,126 +1,73 @@
-using System.Reflection;
-using System.Text;
-
 namespace Game.AdapterGenerator;
 
 public sealed class AdapterSourceBuilder : IAdapterSourceBuilder
 {
+    private readonly AdapterSourceTemplates templates;
+
+    public AdapterSourceBuilder() : this(new AdapterSourceTemplates())
+    {
+    }
+
+    public AdapterSourceBuilder(AdapterSourceTemplates templates)
+    {
+        this.templates = templates ?? throw new ArgumentNullException(nameof(templates));
+    }
+
     public string BuildAdapterSource(CommandMetadata metadata)
     {
-        var sourceLines = CollectImportedNamespaces(metadata.InterfaceType)
+        ArgumentNullException.ThrowIfNull(metadata);
+
+        var description = AdapterInterfaceDescription.Read(metadata.InterfaceType);
+        var classDeclaration = templates.ClassDeclaration((metadata.AdapterClassName, templates.ConstructorParameters, description.InterfaceName));
+        var sourceLines = description.ImportedNamespaces
             .Select(namespaceName => $"using {namespaceName};")
             .Append(string.Empty)
-            .Concat(BuildClassLines(metadata))
+            .Append(classDeclaration)
+            .Append("{")
+            .Concat(description.Properties.SelectMany(BuildPropertyLines))
+            .Concat(description.Methods.SelectMany(BuildMethodLines))
             .Append("}");
 
         return string.Join(Environment.NewLine, sourceLines);
     }
 
-    private static IEnumerable<string> BuildClassLines(CommandMetadata metadata) =>
-        new[]
+    private IEnumerable<string> BuildPropertyLines(AdapterInterfaceDescription.Property property)
+    {
+        var arguments = FormatAdapterArguments(property.Arguments);
+        yield return string.Empty;
+        yield return $"    public {property.TypeName} {property.Declaration}";
+        yield return "    {";
+
+        if (property.GetterKey is { } getterKey)
         {
-            $"public sealed class {metadata.AdapterClassName}(IDictionary<string, object> item) : {GetFullTypeName(metadata.InterfaceType)}",
-            "{"
+            var getter = templates.PropertyGetter((property.TypeName, getterKey, arguments));
+            yield return $"        {getter}";
         }
-        .Concat(CollectProperties(metadata.InterfaceType).SelectMany(BuildPropertyLines))
-        .Concat(CollectMethods(metadata.InterfaceType).SelectMany(method => BuildMethodLines(metadata.InterfaceType, method)));
 
-    private static IEnumerable<string> BuildPropertyLines(PropertyInfo property)
-    {
-        var propertyTypeName = GetFullTypeName(property.PropertyType);
-        var propertyAccessors = new (bool IsEnabled, string Definition)[]
+        if (property.SetterKey is { } setterKey)
         {
-            (property.CanRead, $"get => Ioc.Resolve<{propertyTypeName}>(\"Properties.{property.Name}\", item);"),
-            (property.CanWrite, $"set => Ioc.Resolve<ICommand>(\"Properties.{property.Name}.Set\", item, value).Execute();")
-        };
+            var setter = templates.PropertySetter((setterKey, arguments));
+            yield return $"        {setter}";
+        }
 
-        return new[]
-            {
-                string.Empty,
-                $"    public {propertyTypeName} {property.Name}",
-                "    {"
-            }
-            .Concat(propertyAccessors
-                .Where(accessor => accessor.IsEnabled)
-                .Select(accessor => $"        {accessor.Definition}"))
-            .Append("    }");
+        yield return "    }";
     }
 
-    private static IEnumerable<string> BuildMethodLines(Type interfaceType, MethodInfo method)
+    private IEnumerable<string> BuildMethodLines(AdapterInterfaceDescription.Method method)
     {
-        var returnTypeName = GetFullTypeName(method.ReturnType);
-        var parameters = method.GetParameters();
-        var parameterDefinitions = string.Join(", ", parameters.Select(parameter => $"{GetFullTypeName(parameter.ParameterType)} {parameter.Name}"));
-        var parameterArguments = parameters.Length > 0
-            ? ", " + string.Join(", ", parameters.Select(parameter => parameter.Name))
-            : string.Empty;
-        var dependencyKey = $"{interfaceType.Name}.{method.Name}";
-        var methodBody = method.ReturnType == typeof(void)
-            ? $"Ioc.Resolve<ICommand>(\"{dependencyKey}\", item{parameterArguments}).Execute();"
-            : $"return Ioc.Resolve<{returnTypeName}>(\"{dependencyKey}\", item{parameterArguments});";
+        var arguments = FormatAdapterArguments(method.Arguments);
+        var methodBody = method.ReturnsValue
+            ? templates.ReturningMethodBody((method.TypeName, method.DependencyKey, arguments))
+            : templates.VoidMethodBody((method.DependencyKey, arguments));
 
-        return new[]
-        {
-            string.Empty,
-            $"    public {returnTypeName} {method.Name}({parameterDefinitions})",
-            "    {",
-            $"        {methodBody}",
-            "    }"
-        };
+        yield return string.Empty;
+        yield return $"    public {method.TypeName} {method.Declaration}";
+        yield return "    {";
+        yield return $"        {methodBody}";
+        yield return "    }";
     }
 
-    private static IReadOnlyCollection<string> CollectImportedNamespaces(Type interfaceType)
-    {
-        var referencedNamespaces = GetTypeNamespaces(interfaceType)
-            .Concat(CollectProperties(interfaceType).SelectMany(property => GetTypeNamespaces(property.PropertyType)))
-            .Concat(CollectMethods(interfaceType).SelectMany(method => GetTypeNamespaces(method.ReturnType)))
-            .Concat(CollectMethods(interfaceType).SelectMany(method => method.GetParameters().SelectMany(parameter => GetTypeNamespaces(parameter.ParameterType))));
-
-        return new[] { "App", "System.Collections.Generic" }
-            .Concat(referencedNamespaces)
-            .OfType<string>()
-            .Distinct()
-            .OrderBy(namespaceName => namespaceName)
-            .ToArray();
-    }
-
-    private static IEnumerable<string> GetTypeNamespaces(Type type) =>
-        new[] { type.Namespace }.OfType<string>()
-            .Concat(type.GetGenericArguments().SelectMany(GetTypeNamespaces));
-
-    private static PropertyInfo[] CollectProperties(Type interfaceType) =>
-        CollectInterfaceMembers(interfaceType, type => type.GetProperties(), property => property.Name);
-
-    private static MethodInfo[] CollectMethods(Type interfaceType) =>
-        CollectInterfaceMembers(
-            interfaceType,
-            type => type.GetMethods().Where(method => !method.IsSpecialName),
-            method => (method.Name, string.Join(",", method.GetParameters().Select(parameter => parameter.ParameterType.FullName))));
-
-    private static T[] CollectInterfaceMembers<T, TKey>(
-        Type interfaceType,
-        Func<Type, IEnumerable<T>> memberSelector,
-        Func<T, TKey> deduplicationKey) =>
-        interfaceType.GetInterfaces()
-            .Prepend(interfaceType)
-            .SelectMany(memberSelector)
-            .GroupBy(deduplicationKey)
-            .Select(group => group.First())
-            .ToArray();
-
-    private static string GetFullTypeName(Type type)
-    {
-        return type == typeof(void) ? "void"
-            : type.IsGenericType ? FormatGenericTypeName(type)
-            : type.FullName ?? type.Name;
-    }
-
-    private static string FormatGenericTypeName(Type type)
-    {
-        var genericDefinition = type.GetGenericTypeDefinition();
-        var baseName = (genericDefinition.FullName ?? genericDefinition.Name).Split('`')[0];
-        var genericArguments = string.Join(", ", type.GetGenericArguments().Select(GetFullTypeName));
-
-        return $"{baseName}<{genericArguments}>";
-    }
+    private string FormatAdapterArguments(string arguments) => arguments.Length == 0
+        ? templates.TargetArgument
+        : $"{templates.TargetArgument}, {arguments}";
 }

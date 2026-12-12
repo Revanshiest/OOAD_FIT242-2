@@ -1,16 +1,20 @@
 namespace Game.Commands;
 
-public sealed class MacroCommand : ICommand
+public class MacroCommand : ICommand
 {
     private readonly IReadOnlyList<ICommand> _commands;
 
     public MacroCommand(ICommand[] commands)
     {
-        _commands = commands;
+        ArgumentNullException.ThrowIfNull(commands);
+        _commands = [.. commands];
     }
 
-    public void Execute()
+    public virtual void Execute()
     {
-        _commands.ToList().ForEach(command => command.Execute());
+        foreach (var command in _commands)
+        {
+            command.Execute();
+        }
     }
 }

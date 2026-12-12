@@ -1,6 +1,6 @@
 namespace Game.Commands;
 
-public sealed class CommandInjectableCommand : ICommand, ICommandInjectable
+public sealed class CommandInjectableCommand : IRepeatableCommand
 {
     private ICommand? _injectedCommand;
 

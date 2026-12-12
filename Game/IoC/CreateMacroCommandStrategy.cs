@@ -14,8 +14,24 @@ public sealed class CreateMacroCommandStrategy
     public ICommand Resolve(object[] arguments)
     {
         var commandNames = Ioc.Resolve<string[]>(commandSpecification);
-        var commands = commandNames.Select(name => Ioc.Resolve<ICommand>(name, arguments)).ToArray();
+        return Create(commandNames, arguments, Ioc.Resolve<ICommand>);
+    }
 
-        return Ioc.Resolve<ICommand>("Commands.Macro", new object[] { commands });
+    public static ICommand Create(
+        IEnumerable<string> commandKeys,
+        object[] arguments,
+        Func<string, object[], ICommand> createCommand)
+    {
+        ArgumentNullException.ThrowIfNull(commandKeys);
+        ArgumentNullException.ThrowIfNull(arguments);
+        ArgumentNullException.ThrowIfNull(createCommand);
+
+        var commands = commandKeys.Select(key =>
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(key);
+            return createCommand(key, arguments);
+        }).ToArray();
+
+        return createCommand(RegisterIoCDependencyMacroCommand.DependencyKey, [commands]);
     }
 }

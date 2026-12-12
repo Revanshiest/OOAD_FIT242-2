@@ -1,17 +1,17 @@
-using System.Collections.Generic;
-using Game;
 using Game.Commands;
 using Game.IoC;
 using Moq;
-using Xunit;
 
 namespace Game.Tests;
 
-public class StartCommandTests
+public class StartCommandTests : IDisposable
 {
+    private readonly IoCTestScope _scope = IoCTestScope.Initialize();
+
+    public void Dispose() => _scope.Dispose();
+
     public StartCommandTests()
     {
-        IoCTestScope.Initialize();
         new RegisterDependencyCommandInjectableCommand().Execute();
     }
 
@@ -46,7 +46,8 @@ public class StartCommandTests
     [Fact]
     public void Execute_ThrowsException_WhenReceiverCannotAcceptCommand()
     {
-        var gameObject = new Dictionary<string, object>();
+        var runningCommand = new CommandInjectableCommand();
+        var gameObject = new Dictionary<string, object> { ["repeatableAttack"] = runningCommand };
         var mockBaseCommand = new Mock<ICommand>();
         var mockRepeatableCommand = new Mock<ICommand>();
         var mockReceiver = new Mock<IMessageReceiver>();
@@ -60,6 +61,7 @@ public class StartCommandTests
         var startCommand = new StartCommand(gameObject, "Attack");
 
         Assert.Throws<InvalidOperationException>(() => startCommand.Execute());
+        Assert.Same(runningCommand, gameObject["repeatableAttack"]);
     }
 
     [Fact]

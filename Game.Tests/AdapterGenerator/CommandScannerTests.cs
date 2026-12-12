@@ -1,9 +1,7 @@
 using System.Reflection;
-using Game;
 using Game.AdapterGenerator;
 using Game.Commands;
 using Game.IoC;
-using Xunit;
 
 namespace Game.Tests;
 

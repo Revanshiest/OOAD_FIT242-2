@@ -11,7 +11,7 @@ public sealed class RegisterIoCDependencyActionsStop : ICommand
             var order = StrategyArguments.Get<IDictionary<string, object>>(args, 0);
             var gameObject = (IDictionary<string, object>)order["GameObject"];
             var commandType = (string)order["CmdType"];
-            var repeatableKey = $"repeatable{commandType}";
+            var repeatableKey = RepeatableCommandKey.For(commandType);
             var injectable = (ICommandInjectable)gameObject[repeatableKey];
 
             return new StopCommand(injectable);

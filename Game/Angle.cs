@@ -24,11 +24,13 @@ public sealed class Angle : IEquatable<Angle>
     public static bool operator !=(Angle? left, Angle? right) => !(left == right);
 
     public bool Equals(Angle? other) =>
-        other is not null && (Numerator % FullCircleEighths) == (other.Numerator % FullCircleEighths);
+        other is not null && NormalizedNumerator == other.NormalizedNumerator;
 
     public override bool Equals(object? obj) => obj is Angle other && Equals(other);
 
-    public override int GetHashCode() => (Numerator % FullCircleEighths).GetHashCode();
+    public override int GetHashCode() => NormalizedNumerator.GetHashCode();
+
+    private int NormalizedNumerator => (Numerator % FullCircleEighths + FullCircleEighths) % FullCircleEighths;
 
     private double ToRadians() => Numerator * 2.0 * Math.PI / FullCircleEighths;
 

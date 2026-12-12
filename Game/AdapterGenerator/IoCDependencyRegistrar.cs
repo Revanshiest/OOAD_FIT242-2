@@ -7,33 +7,61 @@ public sealed class IoCDependencyRegistrar : IDependencyRegistrar
 {
     public void RegisterAdapter(CommandMetadata metadata, Type adapterType)
     {
-        var adapterConstructor = GetSingleConstructor(adapterType);
-        var adapterFactory = BuildConstructorDelegate(adapterConstructor);
+        ArgumentNullException.ThrowIfNull(metadata);
+        ArgumentNullException.ThrowIfNull(adapterType);
 
-        Ioc.Resolve<ICommand>(
-            "IoC.Register",
-            metadata.AdapterDependencyKey,
-            adapterFactory
-        ).Execute();
+        var adapterConstructor = GetSingleConstructor(adapterType);
+        var adapterFactory = CompileConstructorFactory(adapterConstructor);
+        RegisterFactory(metadata.AdapterDependencyKey, adapterFactory);
     }
 
     public void RegisterCommand(CommandMetadata metadata)
     {
-        var commandFactory = BuildConstructorDelegate(metadata.Constructor);
+        ArgumentNullException.ThrowIfNull(metadata);
 
-        Func<object[], object> strategy = args =>
+        RegisterCommand([metadata.CommandDependencyKey], metadata.Constructor,
+            arguments => [Ioc.Resolve<object>(metadata.AdapterDependencyKey, arguments[0])]);
+    }
+
+    public void RegisterCommand(
+        IReadOnlyCollection<string> dependencyKeys,
+        ConstructorInfo constructor,
+        Func<object[], object[]> bindArguments)
+    {
+        ArgumentNullException.ThrowIfNull(dependencyKeys);
+        ArgumentNullException.ThrowIfNull(constructor);
+        ArgumentNullException.ThrowIfNull(bindArguments);
+        ArgumentOutOfRangeException.ThrowIfZero(dependencyKeys.Count, nameof(dependencyKeys));
+
+        if (!typeof(ICommand).IsAssignableFrom(constructor.DeclaringType))
         {
-            var adapter = Ioc.Resolve<object>(metadata.AdapterDependencyKey, args[0]);
+            throw new ArgumentException("Constructor must create a command.", nameof(constructor));
+        }
 
-            return commandFactory(new object[] { adapter });
+        var keys = dependencyKeys.Distinct(StringComparer.Ordinal).ToArray();
+        Array.ForEach(keys, key => ArgumentException.ThrowIfNullOrWhiteSpace(key, nameof(dependencyKeys)));
+
+        var commandFactory = CompileConstructorFactory(constructor);
+        var parameterCount = constructor.GetParameters().Length;
+        Func<object[], object> strategy = arguments =>
+        {
+            var constructorArguments = bindArguments(arguments);
+            if (constructorArguments is null || constructorArguments.Length != parameterCount)
+            {
+                throw new ArgumentException($"Command constructor expects {parameterCount} arguments.", nameof(arguments));
+            }
+
+            return commandFactory(constructorArguments);
         };
 
-        Ioc.Resolve<ICommand>(
-            "IoC.Register",
-            metadata.CommandDependencyKey,
-            strategy
-        ).Execute();
+        foreach (var key in keys)
+        {
+            RegisterFactory(key, strategy);
+        }
     }
+
+    private static void RegisterFactory(string key, Func<object[], object> factory) =>
+        Ioc.Resolve<ICommand>("IoC.Register", key, factory).Execute();
 
     private static ConstructorInfo GetSingleConstructor(Type type)
     {
@@ -44,7 +72,7 @@ public sealed class IoCDependencyRegistrar : IDependencyRegistrar
             : throw new InvalidOperationException($"Type '{type.FullName}' must have exactly one public constructor, found {constructors.Length}.");
     }
 
-    private static Func<object[], object> BuildConstructorDelegate(ConstructorInfo constructor)
+    private static Func<object[], object> CompileConstructorFactory(ConstructorInfo constructor)
     {
         var parameters = constructor.GetParameters();
         var argsParameter = Expression.Parameter(typeof(object[]), "args");

@@ -1,16 +1,13 @@
-using System.Collections.Generic;
 using Game.IoC;
 using Moq;
-using Xunit;
 
 namespace Game.Tests;
 
-public class RegisterIoCDependencyActionsStartTests
+public class RegisterIoCDependencyActionsStartTests : IDisposable
 {
-    public RegisterIoCDependencyActionsStartTests()
-    {
-        IoCTestScope.Initialize();
-    }
+    private readonly IoCTestScope _scope = IoCTestScope.Initialize();
+
+    public void Dispose() => _scope.Dispose();
 
     [Fact]
     public void Execute_RegistersActionsStart_ResolvesSuccessfully()
