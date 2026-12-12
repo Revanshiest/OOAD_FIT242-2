@@ -24,7 +24,7 @@ public sealed class CommandSnapshotRegistry
         Register<EmptyCommand>(nameof(EmptyCommand), _ => new JsonObject(), (_, _, _) => new EmptyCommand());
         Register<MoveGameItemCommand>(ServerCommandNames.Move,
             command => new JsonObject { ["itemId"] = command.ItemId },
-            (root, _, scope) => new MoveGameItemCommand(scope, RequiredString(root, "itemId")));
+            (root, _, scope) => new MoveGameItemCommand(scope, ReadRequiredString(root, "itemId")));
         Register<SuspendGameCommand>(ServerCommandNames.Suspend,
             command => new JsonObject { ["resumeRequested"] = command.ResumeRequested },
             (root, game, _) => RestoreSuspendCommand(root, game));
@@ -79,7 +79,7 @@ public sealed class CommandSnapshotRegistry
 
         using var document = JsonDocument.Parse(descriptor);
         var root = document.RootElement;
-        var name = RequiredString(root, "command");
+        var name = ReadRequiredString(root, "command");
         Func<JsonElement, Game, IScope, ICommand>? reader;
         lock (_sync)
         {
@@ -115,8 +115,8 @@ public sealed class CommandSnapshotRegistry
 
     private static CreateGameItemMacroCommand RestoreCreateItemCommand(JsonElement root, Game _, IScope targetScope)
     {
-        var itemId = RequiredString(root, "itemId");
-        var type = RequiredString(root, "type");
+        var itemId = ReadRequiredString(root, "itemId");
+        var type = ReadRequiredString(root, "type");
 
         var positionArray = root.TryGetProperty("position", out var positionElement) && positionElement.ValueKind == JsonValueKind.Array
             ? positionElement.EnumerateArray().Select(coordinate => coordinate.GetInt32()).ToArray()
@@ -135,6 +135,6 @@ public sealed class CommandSnapshotRegistry
         return new CreateGameItemMacroCommand(targetScope, specification);
     }
 
-    private static string RequiredString(JsonElement root, string fieldName) =>
+    private static string ReadRequiredString(JsonElement root, string fieldName) =>
         root.GetProperty(fieldName).GetString() ?? throw new JsonException($"Snapshot field is required: field={fieldName}.");
 }

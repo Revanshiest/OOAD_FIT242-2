@@ -12,7 +12,7 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
     private const int MaximumConcurrentRequests = 256;
     private const int MaximumPortNumber = 65535;
     private const string HealthStatusJson = """{"status":"running"}""";
-    private static readonly JsonSerializerOptions ResponseSerializerOptions = new(JsonSerializerDefaults.Web);
+    private readonly JsonSerializerOptions responseSerializerOptions = new(JsonSerializerDefaults.Web);
     private readonly IEndpoint _endpoint;
     private readonly HttpListener _listener = new();
     private readonly Dictionary<string, Action<HttpListenerContext>> _methodHandlers;
@@ -46,8 +46,8 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
 
         _methodHandlers = new(StringComparer.OrdinalIgnoreCase)
         {
-            ["GET"] = HandleGetRequest,
-            ["POST"] = HandleAcceptRequest
+            ["GET"] = RespondToGetRequest,
+            ["POST"] = SubmitCommandFromBody
         };
     }
 
@@ -120,7 +120,7 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
     private void ScheduleRequest(HttpListenerContext context)
     {
         if (Interlocked.Increment(ref _requestsInProgress) <= MaximumConcurrentRequests
-            && ThreadPool.QueueUserWorkItem(HandleProtectedRequest, context, preferLocal: false))
+            && ThreadPool.QueueUserWorkItem(ServeHttpRequest, context, preferLocal: false))
         {
             return;
         }
@@ -129,11 +129,11 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
         WriteRejection(context, EndpointRejectionReason.ServerUnavailable);
     }
 
-    private void HandleProtectedRequest(HttpListenerContext context)
+    private void ServeHttpRequest(HttpListenerContext context)
     {
         try
         {
-            HandleRequest(context);
+            DispatchByHttpMethod(context);
         }
         catch (PayloadTooLargeException)
         {
@@ -154,18 +154,18 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
         }
     }
 
-    private void HandleRequest(HttpListenerContext context)
+    private void DispatchByHttpMethod(HttpListenerContext context)
     {
-        var handler = _methodHandlers.GetValueOrDefault(context.Request.HttpMethod, DefaultMethodNotAllowedHandler);
+        var handler = _methodHandlers.GetValueOrDefault(context.Request.HttpMethod, RejectUnsupportedHttpMethod);
         handler(context);
     }
 
-    private static void DefaultMethodNotAllowedHandler(HttpListenerContext context)
+    private static void RejectUnsupportedHttpMethod(HttpListenerContext context)
     {
         WriteJsonResponse(context, HttpStatusCode.MethodNotAllowed, "{}");
     }
 
-    private void HandleGetRequest(HttpListenerContext context)
+    private void RespondToGetRequest(HttpListenerContext context)
     {
         var query = context.Request.QueryString;
         var hasCommandParam = query[CommandNameFieldName] is not null || query[GameIdFieldName] is not null
@@ -174,20 +174,20 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
 
         if (hasCommandParam)
         {
-            HandleGetWithQueryParameters(context);
+            SubmitCommandFromQuery(context);
             return;
         }
 
         if (context.Request.HasEntityBody)
         {
-            HandleAcceptRequest(context);
+            SubmitCommandFromBody(context);
             return;
         }
 
-        HandleGetHealthStatus(context);
+        WriteHealthStatus(context);
     }
 
-    private void HandleGetWithQueryParameters(HttpListenerContext context)
+    private void SubmitCommandFromQuery(HttpListenerContext context)
     {
         var query = context.Request.QueryString;
         var rawKey = query[RoutingKeyFieldName];
@@ -202,15 +202,16 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
             [CommandArgumentsFieldName] = argumentsDocument.RootElement
         };
 
-        ProcessAndRespond(context, JsonSerializer.Serialize(payload));
+        var response = _endpoint.Accept(JsonSerializer.Serialize(payload));
+        WriteEndpointResponse(context, response);
     }
 
-    private static void HandleGetHealthStatus(HttpListenerContext context)
+    private static void WriteHealthStatus(HttpListenerContext context)
     {
         WriteJsonResponse(context, HttpStatusCode.OK, HealthStatusJson);
     }
 
-    private void HandleAcceptRequest(HttpListenerContext context)
+    private void SubmitCommandFromBody(HttpListenerContext context)
     {
         using var stream = context.Request.InputStream;
         using var body = new MemoryStream();
@@ -235,22 +236,20 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
 
         body.Position = 0;
         using var reader = new StreamReader(body, Encoding.UTF8);
-        ProcessAndRespond(context, reader.ReadToEnd());
+        var response = _endpoint.Accept(reader.ReadToEnd());
+        WriteEndpointResponse(context, response);
     }
 
-    private void ProcessAndRespond(HttpListenerContext context, string requestPayload) =>
-        WriteEndpointResponse(context, _endpoint.Accept(requestPayload));
-
-    private static void WriteRejection(HttpListenerContext context, EndpointRejectionReason reason) =>
+    private void WriteRejection(HttpListenerContext context, EndpointRejectionReason reason) =>
         WriteEndpointResponse(context, new EndpointResponse(false, 0, reason));
 
-    private static void WriteEndpointResponse(HttpListenerContext context, EndpointResponse response)
+    private void WriteEndpointResponse(HttpListenerContext context, EndpointResponse response)
     {
         var status = response.RejectionReason is { } reason
             ? RejectionStatusCodes.GetValueOrDefault(reason, HttpStatusCode.UnprocessableEntity)
             : HttpStatusCode.OK;
 
-        WriteJsonResponse(context, status, JsonSerializer.Serialize(response, ResponseSerializerOptions));
+        WriteJsonResponse(context, status, JsonSerializer.Serialize(response, responseSerializerOptions));
     }
 
     private static void WriteJsonResponse(HttpListenerContext context, HttpStatusCode statusCode, string jsonResponse)

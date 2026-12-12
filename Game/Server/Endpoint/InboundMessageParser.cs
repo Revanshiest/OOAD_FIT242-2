@@ -34,18 +34,18 @@ public sealed class InboundMessageParser : IMessageParser<InboundMessage>
             ? idElem.GetString()
             : null;
 
-        var authToken = OptionalString(requestRoot, AuthTokenFieldName);
+        var authToken = ReadOptionalString(requestRoot, AuthTokenFieldName);
 
         return new InboundMessage(
-            RequiredInt32(requestRoot, RoutingKeyFieldName),
-            RequiredIdentifier(requestRoot, GameIdFieldName),
+            ReadRequiredInt32(requestRoot, RoutingKeyFieldName),
+            ReadRequiredIdentifier(requestRoot, GameIdFieldName),
             authToken,
-            RequiredIdentifier(requestRoot, CommandNameFieldName),
-            OptionalCommandArguments(requestRoot),
+            ReadRequiredIdentifier(requestRoot, CommandNameFieldName),
+            ReadOptionalCommandArguments(requestRoot),
             messageId);
     }
 
-    private static int RequiredInt32(JsonElement requestRoot, string fieldName)
+    private static int ReadRequiredInt32(JsonElement requestRoot, string fieldName)
     {
         if (!requestRoot.TryGetProperty(fieldName, out var fieldElement) || fieldElement.ValueKind != JsonValueKind.Number)
         {
@@ -57,7 +57,7 @@ public sealed class InboundMessageParser : IMessageParser<InboundMessage>
             : throw new ArgumentException($"Request field '{fieldName}' must fit into a 32-bit integer.");
     }
 
-    private static string RequiredString(JsonElement requestRoot, string fieldName)
+    private static string ReadRequiredString(JsonElement requestRoot, string fieldName)
     {
         if (!requestRoot.TryGetProperty(fieldName, out var fieldElement) || fieldElement.ValueKind != JsonValueKind.String)
         {
@@ -68,16 +68,16 @@ public sealed class InboundMessageParser : IMessageParser<InboundMessage>
             ?? throw new ArgumentException($"Request field '{fieldName}' must not be null.");
     }
 
-    private static string OptionalString(JsonElement requestRoot, string fieldName)
+    private static string ReadOptionalString(JsonElement requestRoot, string fieldName)
     {
         return requestRoot.TryGetProperty(fieldName, out var fieldElement) && fieldElement.ValueKind == JsonValueKind.String
             ? fieldElement.GetString() ?? string.Empty
             : string.Empty;
     }
 
-    private static string RequiredIdentifier(JsonElement requestRoot, string fieldName)
+    private static string ReadRequiredIdentifier(JsonElement requestRoot, string fieldName)
     {
-        var identifierValue = RequiredString(requestRoot, fieldName);
+        var identifierValue = ReadRequiredString(requestRoot, fieldName);
         if (string.IsNullOrWhiteSpace(identifierValue) || identifierValue.Length > MaxIdentifierLength)
         {
             throw new ArgumentException($"Request field '{fieldName}' length must be within [1, {MaxIdentifierLength}].");
@@ -86,7 +86,7 @@ public sealed class InboundMessageParser : IMessageParser<InboundMessage>
         return identifierValue;
     }
 
-    private static string OptionalCommandArguments(JsonElement requestRoot)
+    private static string ReadOptionalCommandArguments(JsonElement requestRoot)
     {
         return requestRoot.TryGetProperty(CommandArgumentsFieldName, out var argumentsElement)
             ? argumentsElement.GetRawText()

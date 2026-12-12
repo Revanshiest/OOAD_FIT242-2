@@ -18,6 +18,20 @@ public class EndpointTests
         new RecordingMessageWriter()
     ];
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(63)]
+    [InlineData(64)]
+    public void GetAcceptedResponse_PreservesRoutingKeyAtCacheBoundaries(int threadId)
+    {
+        var response = Endpoint.GetAcceptedResponse(threadId);
+
+        Assert.True(response.Accepted);
+        Assert.Null(response.RejectionReason);
+        Assert.Equal(threadId, response.RoutingKey);
+    }
+
     [Fact]
     public void Accept_RoutesValidMessageIntoHashTargetQueue_AndReturnsActualRoutingKey()
     {

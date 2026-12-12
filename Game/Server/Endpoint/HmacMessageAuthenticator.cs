@@ -30,34 +30,29 @@ public sealed class HmacMessageAuthenticator : IAuthenticator
     {
         ArgumentNullException.ThrowIfNull(message);
 
-        return !string.IsNullOrWhiteSpace(message.AuthToken) && ValidateTokenStructure(message);
+        return !string.IsNullOrWhiteSpace(message.AuthToken) && TryAcceptToken(message);
     }
 
-    private bool ValidateTokenStructure(InboundMessage message)
+    private bool TryAcceptToken(InboundMessage message)
     {
         var token = message.AuthToken;
         var separatorIndex = token.LastIndexOf(TokenSeparator);
-        var isValidSeparator = separatorIndex >= 1 && separatorIndex < token.Length - 1;
+        var hasTimestampAndSignature = separatorIndex >= 1 && separatorIndex < token.Length - 1;
 
-        return isValidSeparator && ValidateTokenSignature(token[..separatorIndex], token[(separatorIndex + 1)..], message);
+        return hasTimestampAndSignature && TryAcceptSignedToken(token[..separatorIndex], token[(separatorIndex + 1)..], message);
     }
 
-    private bool ValidateTokenSignature(string timestampPart, string signaturePart, InboundMessage message)
+    private bool TryAcceptSignedToken(string timestampPart, string signaturePart, InboundMessage message)
     {
-        var canParse = long.TryParse(timestampPart, CultureInfo.InvariantCulture, out var messageTimestampUnixSeconds);
-        var isSignatureValid = canParse
-            && IsTimestampWithinWindow(messageTimestampUnixSeconds)
-            && IsSignatureValid(timestampPart, signaturePart, message);
+        var hasTimestamp = long.TryParse(timestampPart, CultureInfo.InvariantCulture, out var messageTimestampUnixSeconds);
+        var hasValidTimestamp = hasTimestamp && IsTimestampWithinWindow(messageTimestampUnixSeconds);
 
-        if (!isSignatureValid)
-        {
-            return false;
-        }
-
-        return RecordSignature(signaturePart, message, messageTimestampUnixSeconds);
+        return hasValidTimestamp
+            && IsSignatureValid(timestampPart, signaturePart, message)
+            && TryRecordSignature(signaturePart, message, messageTimestampUnixSeconds);
     }
 
-    private bool RecordSignature(string signaturePart, InboundMessage message, long messageTimestampUnixSeconds)
+    private bool TryRecordSignature(string signaturePart, InboundMessage message, long messageTimestampUnixSeconds)
     {
         var currentUnixSeconds = _timeProvider.GetUtcNow().ToUnixTimeSeconds();
         PruneExpiredTokens(currentUnixSeconds);

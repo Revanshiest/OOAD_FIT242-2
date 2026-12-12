@@ -4,19 +4,13 @@ namespace Game.AdapterGenerator;
 
 public sealed class CommandScanner : ICommandScanner
 {
-    private static readonly Type CommandInterfaceType = typeof(ICommand);
-
     public IReadOnlyList<CommandMetadata> Scan(IEnumerable<Assembly> assemblies)
     {
         return assemblies
             .SelectMany(GetExportedTypes)
-            .Where(IsValidCommandType)
-            .SelectMany(type =>
-                FindInterfaceParameterConstructors(type)
-                    .Select(constructor => new CommandMetadata(
-                        type,
-                        constructor.GetParameters()[0].ParameterType,
-                        constructor)))
+            .Where(IsCommandCandidate)
+            .Select(FindCommandMetadata)
+            .OfType<CommandMetadata>()
             .ToList();
     }
 
@@ -32,18 +26,18 @@ public sealed class CommandScanner : ICommandScanner
         }
     }
 
-    private static bool IsValidCommandType(Type type)
+    private static bool IsCommandCandidate(Type type)
     {
         return type.IsClass
             && !type.IsAbstract
             && type.Name.EndsWith("Command")
-            && CommandInterfaceType.IsAssignableFrom(type);
+            && typeof(ICommand).IsAssignableFrom(type);
     }
 
-    private static IEnumerable<ConstructorInfo> FindInterfaceParameterConstructors(Type type)
-    {
-        return type.GetConstructors(BindingFlags.Public | BindingFlags.Instance)
-            .Where(constructor => constructor.GetParameters() is [var parameter] && parameter.ParameterType.IsInterface)
-            .Take(1);
-    }
+    private static CommandMetadata? FindCommandMetadata(Type commandType) =>
+        commandType.GetConstructors()
+            .Select(constructor => (Constructor: constructor, Parameters: constructor.GetParameters()))
+            .Where(candidate => candidate.Parameters is [var parameter] && parameter.ParameterType.IsInterface)
+            .Select(candidate => new CommandMetadata(commandType, candidate.Parameters[0].ParameterType, candidate.Constructor))
+            .FirstOrDefault();
 }

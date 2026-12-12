@@ -64,7 +64,7 @@ public sealed class Game : IGameRecipient, IActor
         return childActor;
     }
 
-    public TimeSpan AwaitDuration(DateTimeOffset currentTime) => _state.AwaitDuration(GameId, currentTime);
+    public TimeSpan AwaitDuration(DateTimeOffset currentTime) => _state.GetAwaitDuration(GameId, currentTime);
 
     public void SuspendForExternalEvent(DateTimeOffset currentTime) => _state = new AwaitingState(currentTime);
 
@@ -92,7 +92,7 @@ public sealed class Game : IGameRecipient, IActor
 
         public abstract ExecutionState Resume(string gameId);
 
-        public abstract TimeSpan AwaitDuration(string gameId, DateTimeOffset currentTime);
+        public abstract TimeSpan GetAwaitDuration(string gameId, DateTimeOffset currentTime);
     }
 
     private sealed class ActiveState : ExecutionState
@@ -109,11 +109,11 @@ public sealed class Game : IGameRecipient, IActor
             return this;
         }
 
-        public override ExecutionState Resume(string gameId) => throw NotAwaiting(gameId);
+        public override ExecutionState Resume(string gameId) => throw CreateNotAwaitingException(gameId);
 
-        public override TimeSpan AwaitDuration(string gameId, DateTimeOffset currentTime) => throw NotAwaiting(gameId);
+        public override TimeSpan GetAwaitDuration(string gameId, DateTimeOffset currentTime) => throw CreateNotAwaitingException(gameId);
 
-        private static InvalidOperationException NotAwaiting(string gameId) =>
+        private static InvalidOperationException CreateNotAwaitingException(string gameId) =>
             new($"Game '{gameId}' is not awaiting an external event.");
     }
 
@@ -132,7 +132,7 @@ public sealed class Game : IGameRecipient, IActor
 
         public override ExecutionState Resume(string gameId) => new ActiveState();
 
-        public override TimeSpan AwaitDuration(string gameId, DateTimeOffset currentTime) => currentTime - startedAt;
+        public override TimeSpan GetAwaitDuration(string gameId, DateTimeOffset currentTime) => currentTime - startedAt;
     }
 
     public void ExecuteNextCommand()

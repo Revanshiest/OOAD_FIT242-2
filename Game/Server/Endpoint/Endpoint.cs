@@ -1,5 +1,6 @@
 namespace GameServer.Endpoint;
 
+using System.Collections.Immutable;
 using System.Text.Json;
 using GameServer.Messaging;
 using GameServer.Routing;
@@ -13,8 +14,10 @@ public sealed class Endpoint : IEndpoint
 
     private const int PrecomputedResponsePoolSize = 64;
 
-    private static readonly EndpointResponse[] PrecomputedAcceptedResponses =
-        Enumerable.Range(0, PrecomputedResponsePoolSize).Select(threadId => new EndpointResponse(true, threadId, null)).ToArray();
+    private static readonly ImmutableArray<EndpointResponse> PrecomputedAcceptedResponses =
+        Enumerable.Range(0, PrecomputedResponsePoolSize)
+            .Select(threadId => new EndpointResponse(true, threadId, null))
+            .ToImmutableArray();
 
     private static readonly Func<string, EndpointResponse> RejectDuringShutdown = _ => StoppingResponse;
 
@@ -29,8 +32,9 @@ public sealed class Endpoint : IEndpoint
 
     public static EndpointResponse GetAcceptedResponse(int threadId)
     {
-        return PrecomputedAcceptedResponses.ElementAtOrDefault(threadId)
-            ?? new EndpointResponse(true, threadId, null);
+        return threadId >= 0 && threadId < PrecomputedAcceptedResponses.Length
+            ? PrecomputedAcceptedResponses[threadId]
+            : new EndpointResponse(true, threadId, null);
     }
 
     public Endpoint(IAuthenticator authenticator, IMessageParser<InboundMessage> messageParser, IRouter router)
@@ -74,7 +78,7 @@ public sealed class Endpoint : IEndpoint
             };
         _gameRateLimiter = gameRateLimiter;
         _timeProvider = timeProvider;
-        _admissionChecks = [CheckAuthentication, CheckCommandAccess, .. commandAdmissionRules, CheckRateLimit];
+        _admissionChecks = [AuthenticateMessage, CheckCommandAccess, .. commandAdmissionRules, AdmitWithinGameRateLimit];
         Array.ForEach(_admissionChecks, rule => ArgumentNullException.ThrowIfNull(rule, nameof(commandAdmissionRules)));
         _accept = AcceptActive;
     }
@@ -134,13 +138,13 @@ public sealed class Endpoint : IEndpoint
         }
     }
 
-    private EndpointRejectionReason? CheckAuthentication(InboundMessage message) =>
+    private EndpointRejectionReason? AuthenticateMessage(InboundMessage message) =>
         _authenticator.TryAuthenticate(message) ? null : EndpointRejectionReason.AuthenticationFailed;
 
     private static EndpointRejectionReason? CheckCommandAccess(InboundMessage message) =>
         ServerCommandNames.HasReservedPrefix(message.CommandName) ? EndpointRejectionReason.ForbiddenCommand : null;
 
-    private EndpointRejectionReason? CheckRateLimit(InboundMessage message) =>
+    private EndpointRejectionReason? AdmitWithinGameRateLimit(InboundMessage message) =>
         _gameRateLimiter.TryAdmit(message.GameId, _timeProvider.GetUtcNow()) ? null : EndpointRejectionReason.RateLimited;
 
     private EndpointResponse DispatchToWorker(InboundMessage inboundMessage)

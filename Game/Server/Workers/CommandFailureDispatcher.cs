@@ -40,14 +40,14 @@ public sealed class CommandFailureDispatcher : ICommandFailureHandler
     {
         lock (_sync)
         {
-            foreach (var registeredCommand in CommandContracts(commandType))
+            foreach (var registeredCommand in EnumerateCommandContracts(commandType))
             {
                 if (!_handlers.TryGetValue(registeredCommand, out var byException))
                 {
                     continue;
                 }
 
-                var match = BaseTypes(exceptionType).FirstOrDefault(byException.ContainsKey);
+                var match = EnumerateTypeHierarchy(exceptionType).FirstOrDefault(byException.ContainsKey);
                 if (match is not null)
                 {
                     return byException[match];
@@ -58,15 +58,15 @@ public sealed class CommandFailureDispatcher : ICommandFailureHandler
         }
     }
 
-    private static IEnumerable<Type> CommandContracts(Type commandType) =>
-        BaseTypes(commandType)
+    private static IEnumerable<Type> EnumerateCommandContracts(Type commandType) =>
+        EnumerateTypeHierarchy(commandType)
             .Concat(commandType.GetInterfaces()
                 .Where(type => type != typeof(ICommand) && typeof(ICommand).IsAssignableFrom(type))
                 .OrderByDescending(type => type.GetInterfaces().Length)
                 .ThenBy(type => type.FullName, StringComparer.Ordinal))
             .Append(typeof(ICommand));
 
-    private static IEnumerable<Type> BaseTypes(Type type)
+    private static IEnumerable<Type> EnumerateTypeHierarchy(Type type)
     {
         Type? current = type;
         while (current is not null)

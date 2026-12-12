@@ -28,14 +28,20 @@ public sealed class AdapterGenerator : IAdapterGenerator
     {
         var scannedCommands = _commandScanner.Scan(_sourceAssemblies);
 
-        scannedCommands
+        var adapterRegistrations = scannedCommands
+            .DistinctBy(command => command.InterfaceType)
             .Select(command => (Command: command, AdapterType: GenerateAdapterType(command)))
-            .ToList()
-            .ForEach(registration =>
-            {
-                _dependencyRegistrar.RegisterAdapter(registration.Command, registration.AdapterType);
-                _dependencyRegistrar.RegisterCommand(registration.Command);
-            });
+            .ToArray();
+
+        foreach (var registration in adapterRegistrations)
+        {
+            _dependencyRegistrar.RegisterAdapter(registration.Command, registration.AdapterType);
+        }
+
+        foreach (var command in scannedCommands)
+        {
+            _dependencyRegistrar.RegisterCommand(command);
+        }
     }
 
     private Type GenerateAdapterType(CommandMetadata metadata)

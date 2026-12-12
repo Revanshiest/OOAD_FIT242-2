@@ -56,8 +56,8 @@ public sealed class JsonServerSnapshotCodec : ISnapshotCodec
             : (DateTimeOffset?)null;
 
         return new GameSnapshot(
-            RequiredString(payloadRoot, GameIdFieldName),
-            ParsePriority(RequiredString(payloadRoot, PriorityFieldName)),
+            ReadRequiredString(payloadRoot, GameIdFieldName),
+            ParsePriority(ReadRequiredString(payloadRoot, PriorityFieldName)),
             payloadRoot.GetProperty(ItemsFieldName)
                 .EnumerateArray()
                 .Select(ParseItemSnapshot)
@@ -111,11 +111,11 @@ public sealed class JsonServerSnapshotCodec : ISnapshotCodec
     private static GameObjectSnapshot ParseItemSnapshot(JsonElement itemElement)
     {
         return new GameObjectSnapshot(
-            RequiredString(itemElement, ItemIdFieldName),
+            ReadRequiredString(itemElement, ItemIdFieldName),
             itemElement.GetProperty(PropertiesFieldName).GetRawText());
     }
 
-    private static string RequiredString(JsonElement element, string fieldName)
+    private static string ReadRequiredString(JsonElement element, string fieldName)
     {
         return element.GetProperty(fieldName).GetString()
             ?? throw new ArgumentException($"Snapshot field '{fieldName}' must not be null.");
