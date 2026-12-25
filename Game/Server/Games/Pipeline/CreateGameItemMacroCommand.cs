@@ -10,16 +10,25 @@ public sealed class CreateGameItemMacroCommand : MacroCommand
     public GameItemCreationSpecification Specification { get; }
 
     public CreateGameItemMacroCommand(IScope scope, GameItemCreationSpecification specification)
-        : base(
+        : base(BuildPipelineSteps(scope, specification))
+    {
+        _scope = scope ?? throw new ArgumentNullException(nameof(scope));
+        Specification = specification ?? throw new ArgumentNullException(nameof(specification));
+    }
+
+    private static ICommand[] BuildPipelineSteps(IScope scope, GameItemCreationSpecification specification)
+    {
+        ICommand[] baseSteps =
         [
             new CreateGameItemCommand(scope, specification),
             new AssignGameItemTypeCommand(scope, specification),
             new SetGameItemPositionCommand(scope, specification),
             new SetGameItemVelocityCommand(scope, specification)
-        ])
-    {
-        _scope = scope ?? throw new ArgumentNullException(nameof(scope));
-        Specification = specification ?? throw new ArgumentNullException(nameof(specification));
+        ];
+
+        return string.IsNullOrWhiteSpace(specification.OwnerPlayerId)
+            ? baseSteps
+            : [.. baseSteps, new AssignGameItemOwnerCommand(scope, specification)];
     }
 
     public override void Execute()

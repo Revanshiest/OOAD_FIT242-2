@@ -14,6 +14,7 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
     private const string HealthStatusJson = """{"status":"running"}""";
     private readonly JsonSerializerOptions responseSerializerOptions = new(JsonSerializerDefaults.Web);
     private readonly IEndpoint _endpoint;
+    private readonly IAuthHttpRequestHandler _authRequestHandler;
     private readonly HttpListener _listener = new();
     private readonly Dictionary<string, Action<HttpListenerContext>> _methodHandlers;
     private readonly object _lifecycle = new();
@@ -35,12 +36,19 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
         }.ToFrozenDictionary();
 
     public HttpListenerEndpointAdapter(IEndpoint endpoint, int port)
+        : this(endpoint, port, new NullAuthHttpRequestHandler())
+    {
+    }
+
+    public HttpListenerEndpointAdapter(IEndpoint endpoint, int port, IAuthHttpRequestHandler authRequestHandler)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
+        ArgumentNullException.ThrowIfNull(authRequestHandler);
         ArgumentOutOfRangeException.ThrowIfLessThan(port, 1, nameof(port));
         ArgumentOutOfRangeException.ThrowIfGreaterThan(port, MaximumPortNumber, nameof(port));
 
         _endpoint = endpoint;
+        _authRequestHandler = authRequestHandler;
         Port = port;
         _listener.Prefixes.Add($"http://127.0.0.1:{port}/");
 
@@ -156,8 +164,32 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
 
     private void DispatchByHttpMethod(HttpListenerContext context)
     {
+        string path = context.Request.Url?.AbsolutePath ?? string.Empty;
+        if (_authRequestHandler.CanHandle(path))
+        {
+            DispatchAuthRequest(context, path);
+            return;
+        }
+
         var handler = _methodHandlers.GetValueOrDefault(context.Request.HttpMethod, RejectUnsupportedHttpMethod);
         handler(context);
+    }
+
+    private void DispatchAuthRequest(HttpListenerContext context, string path)
+    {
+        string requestBody = context.Request.HasEntityBody
+            ? ReadBoundedRequestBody(context)
+            : string.Empty;
+        AuthHttpRequest authRequest = new(
+            context.Request.HttpMethod,
+            path,
+            context.Request.Headers[AuthHttpRouteHandler.AuthorizationHeaderKey],
+            requestBody);
+        AuthHttpResponse authResponse = _authRequestHandler
+            .HandleAsync(authRequest, CancellationToken.None)
+            .GetAwaiter()
+            .GetResult();
+        WriteJsonResponse(context, authResponse.StatusCode, authResponse.JsonBody);
     }
 
     private static void RejectUnsupportedHttpMethod(HttpListenerContext context)
@@ -213,6 +245,12 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
 
     private void SubmitCommandFromBody(HttpListenerContext context)
     {
+        var response = _endpoint.Accept(ReadBoundedRequestBody(context));
+        WriteEndpointResponse(context, response);
+    }
+
+    private static string ReadBoundedRequestBody(HttpListenerContext context)
+    {
         using var stream = context.Request.InputStream;
         using var body = new MemoryStream();
         var remaining = InboundMessageParser.MaxPayloadLengthBytes + 1;
@@ -236,8 +274,7 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
 
         body.Position = 0;
         using var reader = new StreamReader(body, Encoding.UTF8);
-        var response = _endpoint.Accept(reader.ReadToEnd());
-        WriteEndpointResponse(context, response);
+        return reader.ReadToEnd();
     }
 
     private void WriteRejection(HttpListenerContext context, EndpointRejectionReason reason) =>

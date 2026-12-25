@@ -14,5 +14,7 @@ public sealed record InboundMessage(
 
     internal bool IsForwardedFromMigration { get; init; }
 
+    public string? AuthenticatedPlayerId { get; init; }
+
     public static readonly InboundMessage NoMessage = new(-1, "__none__", string.Empty, "None", "{}");
 }

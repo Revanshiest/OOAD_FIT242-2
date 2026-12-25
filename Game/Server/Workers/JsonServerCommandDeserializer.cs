@@ -4,6 +4,7 @@ using System.Text.Json;
 namespace GameServer.Workers;
 
 using Game;
+using GameServer.Auth.Domain;
 using global::Game.IoC;
 using GameServer.Games.Pipeline;
 using GameServer.Messaging;
@@ -15,6 +16,7 @@ public sealed class JsonServerCommandDeserializer : IServerCommandDeserializer
     private const string TypeArgumentName = "type";
     private const string PositionArgumentName = "position";
     private const string SpeedArgumentName = "speed";
+    private const string OwnerArgumentName = "owner";
     public const int MaxCoordinateMagnitude = 100000;
     public const int MaxSpeedMagnitude = 10000;
 
@@ -72,6 +74,19 @@ public sealed class JsonServerCommandDeserializer : IServerCommandDeserializer
             throw new ArgumentException("Command arguments must be a JSON object.", nameof(message));
         }
 
+        if (!string.IsNullOrWhiteSpace(message.AuthenticatedPlayerId))
+        {
+            if (string.Equals(message.CommandName, ServerCommandNames.CreateItem, StringComparison.Ordinal))
+            {
+                return BuildOwnedCreateItemCommand(arguments, targetGame, message.AuthenticatedPlayerId);
+            }
+
+            if (string.Equals(message.CommandName, ServerCommandNames.Move, StringComparison.Ordinal))
+            {
+                return BuildOwnedMoveItemCommand(arguments, targetGame, message.AuthenticatedPlayerId);
+            }
+        }
+
         var factory = _commandFactories.GetValueOrDefault(message.CommandName);
         return factory != null
             ? factory(arguments.Clone(), targetGame)
@@ -103,7 +118,24 @@ public sealed class JsonServerCommandDeserializer : IServerCommandDeserializer
             ReadRequiredString(arguments, ItemIdArgumentName),
             ReadRequiredString(arguments, TypeArgumentName),
             ReadClampedVector(arguments.GetProperty(PositionArgumentName), MaxCoordinateMagnitude),
-            ReadClampedVector(arguments.GetProperty(SpeedArgumentName), MaxSpeedMagnitude));
+            ReadClampedVector(arguments.GetProperty(SpeedArgumentName), MaxSpeedMagnitude),
+            ReadOptionalString(arguments, OwnerArgumentName));
+
+        return OptionalIocDependency.Resolve<ICommand>("Games.CreateItem", targetGame.Scope, specification)
+            ?? new CreateGameItemPipeline(targetGame.Scope, specification).Build();
+    }
+
+    private static ICommand BuildOwnedCreateItemCommand(JsonElement arguments, Game targetGame, string actorPlayerId)
+    {
+        string resolvedOwner = GameItemOwnershipPolicy.ResolveCreationOwner(
+            actorPlayerId,
+            ReadOptionalString(arguments, OwnerArgumentName));
+        var specification = new GameItemCreationSpecification(
+            ReadRequiredString(arguments, ItemIdArgumentName),
+            ReadRequiredString(arguments, TypeArgumentName),
+            ReadClampedVector(arguments.GetProperty(PositionArgumentName), MaxCoordinateMagnitude),
+            ReadClampedVector(arguments.GetProperty(SpeedArgumentName), MaxSpeedMagnitude),
+            resolvedOwner);
 
         return OptionalIocDependency.Resolve<ICommand>("Games.CreateItem", targetGame.Scope, specification)
             ?? new CreateGameItemPipeline(targetGame.Scope, specification).Build();
@@ -113,6 +145,18 @@ public sealed class JsonServerCommandDeserializer : IServerCommandDeserializer
     {
         return new MoveGameItemCommand(targetGame.Scope, ReadRequiredString(arguments, ItemIdArgumentName));
     }
+
+    private static ICommand BuildOwnedMoveItemCommand(JsonElement arguments, Game targetGame, string actorPlayerId)
+    {
+        string itemId = ReadRequiredString(arguments, ItemIdArgumentName);
+        var moveCommand = new MoveGameItemCommand(targetGame.Scope, itemId);
+        return new AuthorizedGameItemCommand(targetGame.Scope, itemId, PlayerId.Parse(actorPlayerId), moveCommand);
+    }
+
+    private static string? ReadOptionalString(JsonElement element, string propertyName) =>
+        element.TryGetProperty(propertyName, out JsonElement propertyElement) && propertyElement.ValueKind == JsonValueKind.String
+            ? propertyElement.GetString()
+            : null;
 
     private static string ReadRequiredString(JsonElement element, string propertyName)
     {

@@ -22,6 +22,7 @@ public sealed class Endpoint : IEndpoint
     private static readonly Func<string, EndpointResponse> RejectDuringShutdown = _ => StoppingResponse;
 
     private readonly IAuthenticator _authenticator;
+    private readonly IPlayerIdentityResolver _identityResolver;
     private readonly IMessageParser<InboundMessage> _messageParser;
     private readonly Func<InboundMessage, MessageDispatchResult> _dispatch;
     private readonly IGameRateLimiter _gameRateLimiter;
@@ -68,6 +69,7 @@ public sealed class Endpoint : IEndpoint
         ArgumentNullException.ThrowIfNull(commandAdmissionRules);
 
         _authenticator = authenticator;
+        _identityResolver = authenticator as IPlayerIdentityResolver ?? new NullPlayerIdentityResolver();
         _messageParser = messageParser;
         _dispatch = router is IMessageRouter messageRouter
             ? messageRouter.TryDispatch
@@ -124,9 +126,20 @@ public sealed class Endpoint : IEndpoint
             return MalformedMessageResponse;
         }
 
-        foreach (var check in _admissionChecks)
+        if (AuthenticateMessage(inboundMessage) is { } authRejection)
         {
-            if (check(inboundMessage) is { } rejection)
+            return new EndpointResponse(false, 0, authRejection);
+        }
+
+        InboundMessage authenticatedMessage = _identityResolver
+            .ResolvePlayerId(inboundMessage)
+            .Match(
+                playerId => inboundMessage with { AuthenticatedPlayerId = playerId.Value },
+                () => inboundMessage);
+
+        foreach (var check in _admissionChecks.Skip(1))
+        {
+            if (check(authenticatedMessage) is { } rejection)
             {
                 return new EndpointResponse(false, 0, rejection);
             }
@@ -134,7 +147,7 @@ public sealed class Endpoint : IEndpoint
 
         lock (_dispatchGate)
         {
-            return IsAcceptanceSealed ? StoppingResponse : DispatchToWorker(inboundMessage);
+            return IsAcceptanceSealed ? StoppingResponse : DispatchToWorker(authenticatedMessage);
         }
     }
 
