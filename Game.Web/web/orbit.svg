@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 520" role="img" aria-label="Orbital arena schematic">
+  <defs>
+    <radialGradient id="nebulaA" cx="50%" cy="48%" r="52%">
+      <stop offset="0%" stop-color="#5ef0d0" stop-opacity="0.22" />
+      <stop offset="48%" stop-color="#7fa6ff" stop-opacity="0.10" />
+      <stop offset="100%" stop-color="#060a14" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="nebulaB" cx="72%" cy="30%" r="36%">
+      <stop offset="0%" stop-color="#ff6f8e" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#060a14" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="coreGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#5ef0d0" stop-opacity="0.95" />
+      <stop offset="40%" stop-color="#7fa6ff" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#0d1426" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="orbitStroke" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#5ef0d0" stop-opacity="0.7" />
+      <stop offset="50%" stop-color="#7fa6ff" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#ff6f8e" stop-opacity="0.6" />
+    </linearGradient>
+    <filter id="softGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="4" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <rect width="640" height="520" fill="none" />
+  <circle cx="320" cy="255" r="245" fill="url(#nebulaA)" />
+  <circle cx="445" cy="175" r="190" fill="url(#nebulaB)" />
+
+  <g stroke="rgba(140,169,255,0.08)" stroke-width="1">
+    <line x1="80" y1="0" x2="80" y2="520" />
+    <line x1="200" y1="0" x2="200" y2="520" />
+    <line x1="320" y1="0" x2="320" y2="520" />
+    <line x1="440" y1="0" x2="440" y2="520" />
+    <line x1="560" y1="0" x2="560" y2="520" />
+    <line x1="0" y1="100" x2="640" y2="100" />
+    <line x1="0" y1="255" x2="640" y2="255" />
+    <line x1="0" y1="410" x2="640" y2="410" />
+  </g>
+
+  <g fill="#dbe6ff" opacity="0.7">
+    <circle cx="94" cy="84" r="1.4" />
+    <circle cx="168" cy="142" r="1.1" />
+    <circle cx="512" cy="96" r="1.6" />
+    <circle cx="566" cy="214" r="1.2" />
+    <circle cx="122" cy="378" r="1.5" />
+    <circle cx="242" cy="434" r="1.2" />
+    <circle cx="486" cy="392" r="1.8" />
+    <circle cx="412" cy="64" r="1.1" />
+    <circle cx="288" cy="92" r="1.3" />
+    <circle cx="534" cy="322" r="1.1" />
+    <circle cx="72" cy="236" r="1.5" />
+  </g>
+
+  <g fill="none" stroke="rgba(127,166,255,0.22)" stroke-width="1" stroke-dasharray="4 7">
+    <circle cx="320" cy="255" r="92" />
+    <circle cx="320" cy="255" r="168" />
+    <circle cx="320" cy="255" r="224" stroke="rgba(127,166,255,0.12)" />
+  </g>
+
+  <ellipse cx="320" cy="255" rx="228" ry="86" fill="none" stroke="url(#orbitStroke)" stroke-width="1.6" transform="rotate(-18 320 255)" />
+  <ellipse cx="320" cy="255" rx="184" ry="126" fill="none" stroke="rgba(127,166,255,0.34)" stroke-width="1.2" transform="rotate(24 320 255)" />
+
+  <circle cx="320" cy="255" r="46" fill="url(#coreGlow)" />
+  <circle cx="320" cy="255" r="14" fill="#121b33" stroke="#5ef0d0" stroke-width="2" filter="url(#softGlow)" />
+  <circle cx="320" cy="255" r="4.5" fill="#5ef0d0" />
+
+  <g transform="translate(174 294) rotate(-26)" filter="url(#softGlow)">
+    <polygon points="-24,0 -36,-5 -31,0 -36,5" fill="#ffca6a" opacity="0.9" />
+    <path d="M22 0 L-10 -12 L-4 0 L-10 12 Z" fill="#121b33" stroke="#5ef0d0" stroke-width="2" />
+    <circle cx="4" cy="0" r="3.2" fill="#5ef0d0" />
+    <line x1="28" y1="0" x2="72" y2="0" stroke="#5ef0d0" stroke-width="1.5" stroke-dasharray="5 5" opacity="0.8" />
+  </g>
+
+  <g transform="translate(466 208) rotate(154)" filter="url(#softGlow)">
+    <polygon points="-24,0 -35,-4 -30,0 -35,4" fill="#ffca6a" opacity="0.88" />
+    <path d="M22 0 L-10 -12 L-4 0 L-10 12 Z" fill="#121b33" stroke="#ff6f8e" stroke-width="2" />
+    <circle cx="4" cy="0" r="3.2" fill="#ff6f8e" />
+    <line x1="28" y1="0" x2="66" y2="0" stroke="#ff6f8e" stroke-width="1.5" stroke-dasharray="5 5" opacity="0.75" />
+  </g>
+
+  <g filter="url(#softGlow)">
+    <circle cx="268" cy="249" r="3.8" fill="#5ef0d0" />
+    <line x1="242" y1="262" x2="266" y2="250" stroke="#5ef0d0" stroke-width="2" opacity="0.55" />
+  </g>
+
+  <g>
+    <circle cx="392" cy="348" r="14" fill="#17223e" stroke="rgba(140,169,255,0.45)" stroke-width="1.2" />
+    <path d="M385 344 L394 338 L402 346 L396 356 L386 354 Z" fill="#213054" />
+    <circle cx="222" cy="144" r="10" fill="#17223e" stroke="rgba(140,169,255,0.4)" stroke-width="1.2" />
+    <circle cx="458" cy="112" r="5" fill="#ffca6a" filter="url(#softGlow)" />
+  </g>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="rgba(170,194,255,0.72)">
+    <text x="128" y="340">SECTOR A1 // OWNER LOCK</text>
+    <text x="386" y="168">VECTOR B2 // LIVE TICK</text>
+    <text x="242" y="458">ARENA 1200 x 800 // ACTOR SCOPE</text>
+  </g>
+</svg>
