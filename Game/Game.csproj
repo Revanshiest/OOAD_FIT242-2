@@ -8,6 +8,7 @@
 
   <ItemGroup>
   <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.12.0" />
+  <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
   <Reference Include="core">
     <HintPath>..\Common\core.dll</HintPath>
   </Reference>
@@ -16,6 +17,7 @@
   </Reference>
   <Using Include="App" />
   <Using Include="App.Scopes" />
+  <EmbeddedResource Include="Server\Auth\Infrastructure\Sqlite\SqliteAuthSchema.sql" />
   </ItemGroup>  
 
 </Project>
