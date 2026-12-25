@@ -5,6 +5,7 @@ namespace GameServer.Workers;
 
 using Game;
 using GameServer.Auth.Domain;
+using GameServer.Combat;
 using global::Game.IoC;
 using GameServer.Games.Pipeline;
 using GameServer.Messaging;
@@ -88,9 +89,18 @@ public sealed class JsonServerCommandDeserializer : IServerCommandDeserializer
         }
 
         var factory = _commandFactories.GetValueOrDefault(message.CommandName);
-        return factory != null
+        ICommand command = factory != null
             ? factory(arguments.Clone(), targetGame)
             : ResolveFallbackCommand(message, targetGame, arguments.Clone());
+
+        return !string.IsNullOrWhiteSpace(message.AuthenticatedPlayerId)
+            && CombatCommandNames.OwnedShipCommands.Contains(message.CommandName)
+                ? new AuthorizedGameItemCommand(
+                    targetGame.Scope,
+                    ReadRequiredString(arguments, ItemIdArgumentName),
+                    PlayerId.Parse(message.AuthenticatedPlayerId),
+                    command)
+                : command;
     }
 
     private static ICommand ResolveFallbackCommand(InboundMessage message, Game targetGame, JsonElement arguments)

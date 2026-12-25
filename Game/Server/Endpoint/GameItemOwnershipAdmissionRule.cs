@@ -1,5 +1,6 @@
 using System.Text.Json;
 using GameServer.Auth.Domain;
+using GameServer.Combat;
 using GameServer.Games;
 using GameServer.Games.Pipeline;
 using GameServer.Messaging;
@@ -26,11 +27,12 @@ public sealed class GameItemOwnershipAdmissionRule(Func<string, IReadOnlyGameSco
     private EndpointRejectionReason? EvaluateAuthenticatedMessage(InboundMessage message)
     {
         bool isCreateItem = string.Equals(message.CommandName, ServerCommandNames.CreateItem, StringComparison.Ordinal);
-        bool isMove = string.Equals(message.CommandName, ServerCommandNames.Move, StringComparison.Ordinal);
+        bool isOwnedTargetCommand = string.Equals(message.CommandName, ServerCommandNames.Move, StringComparison.Ordinal)
+            || CombatCommandNames.OwnedShipCommands.Contains(message.CommandName);
 
         return isCreateItem
             ? CheckCreateItemOwnership(message)
-            : isMove
+            : isOwnedTargetCommand
                 ? CheckMoveOwnership(message)
                 : null;
     }

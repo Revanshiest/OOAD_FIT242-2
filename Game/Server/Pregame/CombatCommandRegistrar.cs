@@ -1,0 +1,147 @@
+using System.Text.Json;
+using GameServer.Auth.Pregame;
+using GameServer.Combat;
+using GameServer.Pregame;
+using GameServer.Workers;
+using GameInstance = GameServer.Games.Game;
+
+namespace GameServer.Pregame;
+
+public static class CombatCommandRegistrar
+{
+    private const string ItemIdArgumentName = "itemId";
+    private const string DeltaDegreesArgumentName = "deltaDegrees";
+    private const string DirectionArgumentName = "direction";
+    private const string DeltaArgumentName = "delta";
+    private const string PlayerIdArgumentName = "playerId";
+    private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web);
+
+    public static void Register(
+        JsonServerCommandDeserializer deserializer,
+        MatchmakingConfiguration configuration,
+        Action<MatchCompletionEvent> onMatchCompleted)
+    {
+        ArgumentNullException.ThrowIfNull(deserializer);
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(onMatchCompleted);
+
+        deserializer.RegisterCommandFactory(
+            CombatCommandNames.Rotate,
+            (arguments, targetGame) => BuildRotateCommand(arguments, targetGame, configuration));
+        deserializer.RegisterCommandFactory(
+            CombatCommandNames.Accelerate,
+            (arguments, targetGame) => BuildAccelerateCommand(arguments, targetGame, configuration));
+        deserializer.RegisterCommandFactory(
+            CombatCommandNames.Brake,
+            (arguments, targetGame) => BuildBrakeCommand(arguments, targetGame, configuration));
+        deserializer.RegisterCommandFactory(
+            CombatCommandNames.Stop,
+            (arguments, targetGame) => new StopShipCommand(targetGame.Scope, ReadRequiredItemId(arguments)));
+        deserializer.RegisterCommandFactory(
+            CombatCommandNames.Fire,
+            (arguments, targetGame) => new FireTorpedoCommand(targetGame.Scope, ReadRequiredItemId(arguments), configuration));
+        deserializer.RegisterCommandFactory(
+            CombatCommandNames.ServerInitializeMatch,
+            (arguments, targetGame) => BuildInitializeCommand(arguments, targetGame));
+        deserializer.RegisterCommandFactory(
+            CombatCommandNames.ServerAdvanceTick,
+            (_, targetGame) => BuildTickCommand(targetGame, configuration, onMatchCompleted));
+        deserializer.RegisterCommandFactory(
+            CombatCommandNames.ServerForfeitMatch,
+            (arguments, targetGame) => BuildForfeitCommand(arguments, targetGame, onMatchCompleted));
+    }
+
+    private static RotateShipCommand BuildRotateCommand(
+        JsonElement arguments,
+        GameInstance targetGame,
+        MatchmakingConfiguration configuration)
+    {
+        string itemId = ReadRequiredItemId(arguments);
+        int deltaDegrees = arguments.TryGetProperty(DeltaDegreesArgumentName, out JsonElement deltaElement)
+            && deltaElement.ValueKind == JsonValueKind.Number
+                ? deltaElement.GetInt32()
+                : arguments.TryGetProperty(DirectionArgumentName, out JsonElement directionElement)
+                    && directionElement.ValueKind == JsonValueKind.Number
+                        ? directionElement.GetInt32() * configuration.ShipTurnRateDegrees
+                        : configuration.ShipTurnRateDegrees;
+        return new RotateShipCommand(targetGame.Scope, itemId, deltaDegrees);
+    }
+
+    private static AdjustShipThrustCommand BuildAccelerateCommand(
+        JsonElement arguments,
+        GameInstance targetGame,
+        MatchmakingConfiguration configuration)
+    {
+        string itemId = ReadRequiredItemId(arguments);
+        int delta = Math.Clamp(
+            ReadOptionalInt(arguments, DeltaArgumentName, configuration.ShipAccelerationStep),
+            1,
+            CombatVectorMath.MaximumAccelerationDelta);
+        return new AdjustShipThrustCommand(targetGame.Scope, itemId, delta, configuration.ShipMaxSpeed);
+    }
+
+    private static AdjustShipThrustCommand BuildBrakeCommand(
+        JsonElement arguments,
+        GameInstance targetGame,
+        MatchmakingConfiguration configuration)
+    {
+        string itemId = ReadRequiredItemId(arguments);
+        int delta = Math.Clamp(
+            ReadOptionalInt(arguments, DeltaArgumentName, configuration.ShipAccelerationStep),
+            1,
+            CombatVectorMath.MaximumAccelerationDelta);
+        return new AdjustShipThrustCommand(targetGame.Scope, itemId, -delta, configuration.ShipMaxSpeed);
+    }
+
+    private static InitializeMatchCommand BuildInitializeCommand(JsonElement arguments, GameInstance targetGame)
+    {
+        MatchInitializationPayload payload = JsonSerializer.Deserialize<MatchInitializationPayload>(
+            arguments.GetRawText(),
+            SerializerOptions)
+            ?? throw new ArgumentException("Match initialization payload must not be null.");
+        return new InitializeMatchCommand(targetGame.Scope, payload);
+    }
+
+    private static AdvanceMatchTickCommand BuildTickCommand(
+        GameInstance targetGame,
+        MatchmakingConfiguration configuration,
+        Action<MatchCompletionEvent> onMatchCompleted)
+    {
+        MatchId matchId = Guid.TryParse(targetGame.GameId, out Guid parsedGuid)
+            ? new MatchId(parsedGuid)
+            : MatchId.New();
+        return new AdvanceMatchTickCommand(
+            targetGame.Scope,
+            matchId,
+            configuration.PickupSpawnIntervalTicks,
+            configuration.PickupHealAmount,
+            onMatchCompleted);
+    }
+
+    private static ForfeitMatchCommand BuildForfeitCommand(
+        JsonElement arguments,
+        GameInstance targetGame,
+        Action<MatchCompletionEvent> onMatchCompleted)
+    {
+        MatchId matchId = Guid.TryParse(targetGame.GameId, out Guid parsedGuid)
+            ? new MatchId(parsedGuid)
+            : MatchId.New();
+        string playerId = arguments.TryGetProperty(PlayerIdArgumentName, out JsonElement playerElement)
+            && playerElement.ValueKind == JsonValueKind.String
+                ? playerElement.GetString() ?? string.Empty
+                : throw new ArgumentException("Forfeit command requires 'playerId'.");
+        return new ForfeitMatchCommand(targetGame.Scope, matchId, playerId, onMatchCompleted);
+    }
+
+    private static string ReadRequiredItemId(JsonElement arguments) =>
+        arguments.TryGetProperty(ItemIdArgumentName, out JsonElement itemIdElement)
+            && itemIdElement.ValueKind == JsonValueKind.String
+                ? itemIdElement.GetString() ?? throw new ArgumentException("Argument 'itemId' must not be empty.")
+                : throw new ArgumentException("Argument 'itemId' is required.");
+
+    private static int ReadOptionalInt(JsonElement arguments, string propertyName, int fallbackValue) =>
+        arguments.TryGetProperty(propertyName, out JsonElement element)
+            && element.ValueKind == JsonValueKind.Number
+                ? element.GetInt32()
+                : fallbackValue;
+}
