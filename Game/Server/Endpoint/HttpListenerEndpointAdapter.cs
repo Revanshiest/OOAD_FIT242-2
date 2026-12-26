@@ -147,10 +147,6 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
         {
             WriteRejection(context, EndpointRejectionReason.PayloadTooLarge);
         }
-        catch (Exception exception) when (exception is JsonException or FormatException or OverflowException)
-        {
-            WriteRejection(context, EndpointRejectionReason.MalformedMessage);
-        }
         catch (Exception exception)
         {
             global::Game.OperationFailures.Record("http.request", exception);

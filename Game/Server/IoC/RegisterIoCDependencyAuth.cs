@@ -1,5 +1,5 @@
 using Game.IoC;
-using GameServer.Auth.Domain;
+using GameServer.Auth.Application;
 using GameServer.Auth.Infrastructure;
 using GameServer.Auth.Ports;
 using GameServer.Endpoint;
@@ -16,52 +16,34 @@ public sealed class RegisterIoCDependencyAuth : ICommand
     public const string HttpHandlerKey = "Server.Auth.HttpHandler";
     public const string CompositeAuthenticatorKey = "Server.Auth.CompositeAuthenticator";
 
-    private readonly AuthConfiguration _configuration;
-    private readonly IVerificationCodeMailGateway _mailGateway;
-    private readonly TimeProvider _timeProvider;
-    private readonly Func<AuthConfiguration, IVerificationCodeMailGateway, TimeProvider, AuthModule> _moduleFactory;
+    private readonly AuthProfile _profile;
 
-    public RegisterIoCDependencyAuth()
-        : this(AuthConfiguration.FromEnvironment(), TimeProvider.System)
+    public RegisterIoCDependencyAuth() : this(AuthConfiguration.FromEnvironment(), TimeProvider.System)
     {
     }
 
     public RegisterIoCDependencyAuth(AuthConfiguration configuration, TimeProvider timeProvider)
-        : this(
-            configuration,
-            new MailpitSmtpVerificationCodeMailGateway(configuration),
-            timeProvider,
-            (settings, gateway, clock) => AuthModuleFactory.CreatePersistent(settings, gateway, clock))
+        : this(new AuthProfile(configuration, AuthStorage.Persistent(configuration.StoragePath),
+            new MailpitSmtpVerificationCodeMailGateway(configuration.Smtp), timeProvider, new AuthDomainEventBus()))
     {
     }
 
-    public RegisterIoCDependencyAuth(
-        AuthConfiguration configuration,
-        IVerificationCodeMailGateway mailGateway,
+    public RegisterIoCDependencyAuth(AuthConfiguration configuration, IVerificationCodeMailGateway mailGateway,
         TimeProvider timeProvider)
-        : this(configuration, mailGateway, timeProvider, (settings, gateway, clock) => AuthModuleFactory.Create(settings, gateway, clock))
+        : this(new AuthProfile(configuration, AuthStorage.InMemory(), mailGateway, timeProvider, new AuthDomainEventBus()))
     {
     }
 
-    private RegisterIoCDependencyAuth(
-        AuthConfiguration configuration,
-        IVerificationCodeMailGateway mailGateway,
-        TimeProvider timeProvider,
-        Func<AuthConfiguration, IVerificationCodeMailGateway, TimeProvider, AuthModule> moduleFactory)
-    {
-        _configuration = (configuration ?? throw new ArgumentNullException(nameof(configuration))).ValidateAuthentication();
-        _mailGateway = mailGateway ?? throw new ArgumentNullException(nameof(mailGateway));
-        _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
-        _moduleFactory = moduleFactory ?? throw new ArgumentNullException(nameof(moduleFactory));
-    }
+    public RegisterIoCDependencyAuth(AuthProfile profile) =>
+        _profile = profile ?? throw new ArgumentNullException(nameof(profile));
 
     public void Execute()
     {
-        AuthModule module = _moduleFactory(_configuration, _mailGateway, _timeProvider);
+        AuthModule module = AuthModuleFactory.Build(_profile);
         SessionTokenAuthenticator sessionAuthenticator = new(module.SessionService);
         AuthHttpRouteHandler httpHandler = new(module.AuthService);
 
-        RegisterScopedInstance(ConfigurationKey, _configuration);
+        RegisterScopedInstance(ConfigurationKey, _profile.Settings);
         RegisterScopedInstance(ModuleKey, module);
         RegisterScopedInstance(ServiceKey, module.AuthService);
         RegisterScopedInstance(SessionAuthenticatorKey, sessionAuthenticator);

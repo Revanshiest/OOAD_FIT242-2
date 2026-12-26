@@ -5,8 +5,8 @@ using System.Diagnostics;
 internal static class OperationFailures
 {
     public static void Record(string operation, Exception exception, string? identifier = null) =>
-        Trace.TraceError("operation={0} id={1} exception={2} detail={3}",
-            operation, identifier, exception.GetType().FullName, exception.Message);
+        Trace.TraceError("operation={0} id={1} exception={2}",
+            operation, identifier, exception.GetType().FullName);
 
     public static void Notify<TObserver>(TObserver? observers, Action<TObserver> notify)
         where TObserver : Delegate

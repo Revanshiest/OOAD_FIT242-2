@@ -11,7 +11,7 @@ public sealed record IssueChallengeRequest(
 
 public sealed class VerificationChallengeIssuer(
     IVerificationChallengeRepository challengeRepository,
-    IVerificationCodeMailGateway mailGateway,
+    IVerificationDelivery delivery,
     ISecureSecretGenerator secretGenerator,
     ISecretHasher secretHasher,
     TimeProvider timeProvider,
@@ -20,8 +20,8 @@ public sealed class VerificationChallengeIssuer(
 {
     private readonly IVerificationChallengeRepository _challengeRepository =
         challengeRepository ?? throw new ArgumentNullException(nameof(challengeRepository));
-    private readonly IVerificationCodeMailGateway _mailGateway =
-        mailGateway ?? throw new ArgumentNullException(nameof(mailGateway));
+    private readonly IVerificationDelivery _delivery =
+        delivery ?? throw new ArgumentNullException(nameof(delivery));
     private readonly ISecureSecretGenerator _secretGenerator =
         secretGenerator ?? throw new ArgumentNullException(nameof(secretGenerator));
     private readonly ISecretHasher _secretHasher =
@@ -61,7 +61,7 @@ public sealed class VerificationChallengeIssuer(
                 "Verification code resend cooldown is still active.");
     }
 
-    private sealed record Reservation(VerificationChallenge Challenge, VerificationCodeEmailMessage Message);
+    private sealed record Reservation(VerificationChallenge Challenge, VerificationNotice Message);
 
     private Reservation Reserve(IssueChallengeRequest request, DateTimeOffset currentUtc)
     {
@@ -73,14 +73,14 @@ public sealed class VerificationChallengeIssuer(
             request.PendingPasswordHash, hash, currentUtc, expiresAt, 0, _configuration.MaximumAttempts,
             new DeliveringChallengeState());
         _challengeRepository.Save(challenge);
-        return new(challenge, new(request.Email, request.PlayerId, code, request.FlowType, expiresAt));
+        return new(challenge, new(challengeId, request.PlayerId, request.FlowType, expiresAt, code));
     }
 
     private async Task<AuthResult<VerificationChallengeIssuedResult>> DeliverAsync(
         Reservation pending, CancellationToken cancellationToken)
     {
         var challenge = pending.Challenge;
-        var delivery = await _mailGateway.SendVerificationCodeAsync(pending.Message, cancellationToken).ConfigureAwait(false);
+        var delivery = await _delivery.DeliverAsync(pending.Message, cancellationToken).ConfigureAwait(false);
         if (delivery.IsFailure)
         {
             _challengeRepository.RemoveReservation(challenge.ChallengeId);

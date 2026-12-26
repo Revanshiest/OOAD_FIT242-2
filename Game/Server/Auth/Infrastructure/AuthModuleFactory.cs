@@ -27,8 +27,14 @@ public sealed record AuthenticationDependencies(
 }
 
 public sealed record AuthProfile(AuthConfiguration Settings, AuthStorage Storage,
-    IVerificationCodeMailGateway Delivery, TimeProvider Clock, IAuthDomainEventPublisher Events)
+    IVerificationDelivery Delivery, TimeProvider Clock, IAuthDomainEventPublisher Events)
 {
+    public AuthProfile(AuthConfiguration settings, AuthStorage storage, IVerificationCodeMailGateway mail,
+        TimeProvider clock, IAuthDomainEventPublisher events)
+        : this(settings, storage, new EmailVerificationDelivery(storage.Challenges, mail), clock, events)
+    {
+    }
+
     public AuthenticationDependencies Dependencies { get; init; } = AuthenticationDependencies.Defaults(Settings);
     public IIdentityVerification<LoginAccountCommand>? Login { get; init; }
     public IIdentityVerification<ConfirmVerificationCodeCommand>? Confirmation { get; init; }
