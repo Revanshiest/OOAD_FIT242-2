@@ -117,6 +117,8 @@ public sealed record MatchRecord(
     int CurrentTick = 0,
     int MaxTicks = 1800)
 {
+    public ImmutableArray<string> WinnerPlayerIds { get; init; } = WinnerPlayerId is null ? [] : [WinnerPlayerId];
+
     public bool IncludesPlayer(PlayerId playerId) =>
         Participants.Any(participant => participant.PlayerId == playerId);
 

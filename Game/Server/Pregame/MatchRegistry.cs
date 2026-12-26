@@ -81,7 +81,7 @@ public sealed class MatchRegistry
         MatchId matchId,
         string? winnerPlayerId,
         string completionReason,
-        DateTimeOffset completedAtUtc)
+        DateTimeOffset completedAtUtc, ImmutableArray<string> winners = default, int? finalTick = null)
     {
         if (!_matchesById.TryGetValue(matchId, out MatchRecord? existingMatch))
         {
@@ -98,12 +98,13 @@ public sealed class MatchRegistry
             Status = MatchStatus.Completed,
             CompletedAtUtc = completedAtUtc,
             WinnerPlayerId = winnerPlayerId,
+            WinnerPlayerIds = winners.IsDefault ? (winnerPlayerId is null ? [] : [winnerPlayerId]) : winners,
             CompletionReason = completionReason
         };
 
         var final = _matchesById.AddOrUpdate(matchId, completedMatch,
             (_, current) => current.Status.CanAdvance
-                ? completedMatch with { CurrentTick = current.CurrentTick } : current);
+                ? completedMatch with { CurrentTick = finalTick ?? current.CurrentTick } : current);
         return Option<MatchRecord>.Some(final);
     }
 

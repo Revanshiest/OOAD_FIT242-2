@@ -20,7 +20,7 @@ public static class CombatCommandRegistrar
     public static void Register(
         JsonServerCommandDeserializer deserializer,
         MatchmakingConfiguration configuration,
-        Action<MatchCompletionEvent> onMatchCompleted, MatchInitialization? initialization = null)
+        Action<MatchCompletionEvent> onMatchCompleted, MatchInitialization? initialization = null, CombatPlan? plan = null)
     {
         ArgumentNullException.ThrowIfNull(deserializer);
         ArgumentNullException.ThrowIfNull(configuration);
@@ -51,10 +51,10 @@ public static class CombatCommandRegistrar
             (arguments, targetGame) => BuildInitializeCommand(arguments, targetGame, initialization));
         deserializer.RegisterServerAction(
             CombatCommandNames.ServerAdvanceTick,
-            (_, targetGame) => BuildTickCommand(targetGame, configuration, onMatchCompleted));
+            (_, targetGame) => BuildTickCommand(targetGame, configuration, onMatchCompleted, plan));
         deserializer.RegisterServerAction(
             CombatCommandNames.ServerForfeitMatch,
-            (arguments, targetGame) => BuildForfeitCommand(arguments, targetGame, onMatchCompleted));
+            (arguments, targetGame) => BuildForfeitCommand(arguments, targetGame, onMatchCompleted, plan));
     }
 
     private static RotateShipCommand BuildRotateCommand(
@@ -112,7 +112,7 @@ public static class CombatCommandRegistrar
     private static AdvanceMatchTickCommand BuildTickCommand(
         GameInstance targetGame,
         MatchmakingConfiguration configuration,
-        Action<MatchCompletionEvent> onMatchCompleted)
+        Action<MatchCompletionEvent> onMatchCompleted, CombatPlan? plan)
     {
         MatchId matchId = Guid.TryParse(targetGame.GameId, out Guid parsedGuid)
             ? new MatchId(parsedGuid)
@@ -122,13 +122,13 @@ public static class CombatCommandRegistrar
             matchId,
             configuration.PickupSpawnIntervalTicks,
             configuration.PickupHealAmount,
-            onMatchCompleted);
+            onMatchCompleted, plan);
     }
 
     private static ForfeitMatchCommand BuildForfeitCommand(
         JsonElement arguments,
         GameInstance targetGame,
-        Action<MatchCompletionEvent> onMatchCompleted)
+        Action<MatchCompletionEvent> onMatchCompleted, CombatPlan? plan)
     {
         MatchId matchId = Guid.TryParse(targetGame.GameId, out Guid parsedGuid)
             ? new MatchId(parsedGuid)
@@ -137,7 +137,7 @@ public static class CombatCommandRegistrar
             && playerElement.ValueKind == JsonValueKind.String
                 ? playerElement.GetString() ?? string.Empty
                 : throw new ArgumentException("Forfeit command requires 'playerId'.");
-        return new ForfeitMatchCommand(targetGame.Scope, matchId, playerId, onMatchCompleted);
+        return new ForfeitMatchCommand(targetGame.Scope, matchId, playerId, onMatchCompleted, plan);
     }
 
     private static string ReadRequiredItemId(JsonElement arguments) =>

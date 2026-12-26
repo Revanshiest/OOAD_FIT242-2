@@ -4,6 +4,9 @@ namespace Game.IoC;
 
 public sealed class GameRuleRegistrar
 {
+    public static ICommand Compile<T>(IEnumerable<Func<T, ICommand>> factories, T context) =>
+        new global::Game.Commands.MacroCommand(factories.Select(create => create(context)).ToArray());
+
     public void RegisterRules(IReadOnlyDictionary<string, IReadOnlyList<string>> rules)
     {
         ArgumentNullException.ThrowIfNull(rules);
@@ -33,10 +36,7 @@ public sealed class GameRuleRegistrar
             return registration;
         }).ToArray();
 
-        foreach (var (key, factory) in registrations)
-        {
-            Ioc.Resolve<ICommand>("IoC.Register", key, factory).Execute();
-        }
+        Array.ForEach(registrations, item => Ioc.Resolve<ICommand>("IoC.Register", item.Key, item.Factory).Execute());
     }
 
     private static ICommand CreateRule(object scope, ImmutableArray<string> commandKeys, object[] arguments)

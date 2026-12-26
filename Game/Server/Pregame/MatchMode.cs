@@ -16,6 +16,8 @@ public sealed record MatchMode(
     Func<ImmutableArray<MatchParticipant>, int, string> AssignTeam,
     Func<Formation, int, ShipPosition> Position)
 {
+    public CombatPlan Combat { get; init; } = CombatPlan.Duel();
+
     public static MatchMode Duel() => new(new DuelMatchmaker(), new SimpleBotController(),
         DuelTraining, (players, index) => players[index].PlayerId.Value, DuelPosition);
 

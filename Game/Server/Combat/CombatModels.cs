@@ -46,7 +46,10 @@ public sealed record MatchCompletionEvent(
     MatchId MatchId,
     string? WinnerPlayerId,
     string CompletionReason,
-    int FinalTick);
+    int FinalTick)
+{
+    public ImmutableArray<string> WinnerPlayerIds { get; init; } = WinnerPlayerId is null ? [] : [WinnerPlayerId];
+}
 
 public sealed record MatchSnapshotParticipantDto(
     string PlayerId,
@@ -85,4 +88,8 @@ public sealed record MatchSnapshotDto(
     string? WinnerPlayerId,
     string? CompletionReason,
     ImmutableArray<MatchSnapshotParticipantDto> Participants,
-    ImmutableArray<MatchSnapshotItemDto> Items);
+    ImmutableArray<MatchSnapshotItemDto> Items)
+{
+    public ImmutableArray<string> WinnerPlayerIds { get; init; } = WinnerPlayerId is null ? [] : [WinnerPlayerId];
+    public string? RuleVersion { get; init; }
+}

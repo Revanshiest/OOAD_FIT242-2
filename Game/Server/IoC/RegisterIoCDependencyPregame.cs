@@ -97,7 +97,7 @@ public sealed class RegisterIoCDependencyPregame : ICommand
         CombatCommandRegistrar.Register(
             _commandDeserializer,
             _configuration,
-            tickCoordinator.HandleMatchCompleted, matchCreationPort.Initialization);
+            tickCoordinator.HandleMatchCompleted, matchCreationPort.Initialization, mode.Combat);
 
         PregameHttpRouteHandler httpHandler = new(
             _entryGateway,

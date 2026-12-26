@@ -127,17 +127,7 @@ public sealed class MatchTickCoordinator : IDisposable
             completionEvent.MatchId,
             completionEvent.WinnerPlayerId,
             completionEvent.CompletionReason,
-            _timeProvider.GetUtcNow());
-
-        _ = _matchRegistry.TryGetMatch(completionEvent.MatchId).Match(
-            matchRecord => matchRecord.Participants
-                .Where(participant => !participant.IsBot)
-                .Aggregate(0, (count, participant) =>
-                {
-                    _ = _matchmakingPool.ClearPlayerSearch(participant.PlayerId);
-                    return count + 1;
-                }),
-            () => 0);
+            _timeProvider.GetUtcNow(), completionEvent.WinnerPlayerIds, completionEvent.FinalTick);
     }
 
     public void Dispose() => Stop();
