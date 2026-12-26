@@ -1,4 +1,4 @@
-using System.Collections.Immutable;
+using GameServer.Workers;
 using System.Text.Json;
 using GameServer.Combat;
 using GameServer.Games;
@@ -18,8 +18,8 @@ public sealed class MatchTickCoordinator : IDisposable
     private readonly TimeProvider _timeProvider;
     private readonly object _lifecycleLock = new();
 
-    private CancellationTokenSource? _cancellationSource;
-    private Task? _loopTask;
+    private ITimer? _timer;
+    private readonly ICommandFailureHandler _failures;
 
     public MatchTickCoordinator(
         MatchRegistry matchRegistry,
@@ -28,8 +28,9 @@ public sealed class MatchTickCoordinator : IDisposable
         PrimaryRouter primaryRouter,
         IBotController botController,
         MatchmakingConfiguration configuration,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider, ICommandFailureHandler? failures = null)
     {
+        _failures = failures ?? new CommandFailureDispatcher();
         _matchRegistry = matchRegistry ?? throw new ArgumentNullException(nameof(matchRegistry));
         _matchmakingPool = matchmakingPool ?? throw new ArgumentNullException(nameof(matchmakingPool));
         _matchCreationPort = matchCreationPort ?? throw new ArgumentNullException(nameof(matchCreationPort));
@@ -41,68 +42,81 @@ public sealed class MatchTickCoordinator : IDisposable
 
     public bool IsRunning
     {
-        get
-        {
-            lock (_lifecycleLock)
-            {
-                return _loopTask is not null && !_loopTask.IsCompleted;
-            }
-        }
+        get { lock (_lifecycleLock) return _timer is not null; }
     }
 
     public void Start()
     {
         lock (_lifecycleLock)
         {
-            if (_loopTask is not null && !_loopTask.IsCompleted)
-            {
-                return;
-            }
+            if (_timer is not null) return;
+            ITimer? timer = null;
+            timer = _timeProvider.CreateTimer(_ => Run(timer!), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            _timer = timer;
+            timer.Change(_configuration.MatchTickInterval, Timeout.InfiniteTimeSpan);
+        }
+    }
 
-            _cancellationSource = new CancellationTokenSource();
-            CancellationToken token = _cancellationSource.Token;
-            _loopTask = Task.Run(() => RunTimerLoopAsync(token), token);
+    private void Run(ITimer timer)
+    {
+        lock (_lifecycleLock)
+        {
+            if (!ReferenceEquals(_timer, timer)) return;
+            try
+            {
+                ExecuteSingleTick();
+            }
+            catch (Exception exception)
+            {
+                global::Game.OperationFailures.Record("matches.schedule", exception);
+            }
+            finally
+            {
+                if (ReferenceEquals(_timer, timer))
+                    timer.Change(_configuration.MatchTickInterval, Timeout.InfiniteTimeSpan);
+            }
         }
     }
 
     public void Stop()
     {
-        CancellationTokenSource? sourceToCancel;
-        Task? taskToWait;
         lock (_lifecycleLock)
         {
-            sourceToCancel = _cancellationSource;
-            taskToWait = _loopTask;
-            _cancellationSource = null;
-            _loopTask = null;
-        }
-
-        if (sourceToCancel is null)
-        {
-            return;
-        }
-
-        sourceToCancel.Cancel();
-        try
-        {
-            taskToWait?.GetAwaiter().GetResult();
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        finally
-        {
-            sourceToCancel.Dispose();
+            _timer?.Dispose();
+            _timer = null;
         }
     }
 
     public int ExecuteSingleTick()
     {
-        _ = _matchmakingPool.ProcessBotFallbacks();
-        ImmutableArray<MatchRecord> activeMatches = _matchRegistry.GetActiveMatches();
+        _matchmakingPool.ProcessBotFallbacks();
+        return _matchRegistry.GetActiveMatches().Count(TryAdvance);
+    }
 
-        return activeMatches.Aggregate(0, (dispatchedCount, matchRecord) =>
+    private bool TryAdvance(MatchRecord match)
+    {
+        var tick = new DispatchMatchTick(this, match);
+        try
         {
+            tick.Execute();
+            return tick.Enqueued;
+        }
+        catch (Exception exception)
+        {
+            Action<ICommand, Exception> handle = _failures.Handle;
+            global::Game.OperationFailures.Notify(handle, recover => recover(tick, exception));
+            return false;
+        }
+    }
+
+    private sealed class DispatchMatchTick(MatchTickCoordinator owner, MatchRecord match) : ICommand
+    {
+        public bool Enqueued { get; private set; }
+        public void Execute() => Enqueued = owner.Dispatch(match);
+    }
+
+    private bool Dispatch(MatchRecord matchRecord)
+    {
             int routingKey = WorkerMatchLauncher.ComputeRoutingKey(matchRecord.MatchId);
             DispatchBotCommands(matchRecord, routingKey);
 
@@ -115,8 +129,7 @@ public sealed class MatchTickCoordinator : IDisposable
                 tickPayload);
 
             MessageDispatchResult result = _primaryRouter.TryDispatch(tickMessage);
-            return result.IsEnqueued ? dispatchedCount + 1 : dispatchedCount;
-        });
+            return result.IsEnqueued;
     }
 
     public void HandleMatchCompleted(MatchCompletionEvent completionEvent)
@@ -132,28 +145,6 @@ public sealed class MatchTickCoordinator : IDisposable
 
     public void Dispose() => Stop();
 
-    private async Task RunTimerLoopAsync(CancellationToken cancellationToken)
-    {
-        using PeriodicTimer timer = new(_configuration.MatchTickInterval, _timeProvider);
-        try
-        {
-            while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
-            {
-                try
-                {
-                    _ = ExecuteSingleTick();
-                }
-                catch (Exception exception)
-                {
-                    global::Game.OperationFailures.Record("pregame.tick", exception);
-                }
-            }
-        }
-        catch (OperationCanceledException)
-        {
-        }
-    }
-
     private void DispatchBotCommands(MatchRecord matchRecord, int routingKey)
     {
         IReadOnlyGameScope? scope = _matchCreationPort.TryGetMatchScope(matchRecord.MatchId);
@@ -162,7 +153,7 @@ public sealed class MatchTickCoordinator : IDisposable
             return;
         }
 
-        _ = matchRecord.Participants
+        var commands = matchRecord.Participants
             .Where(participant => participant.IsBot)
             .SelectMany(botParticipant => _botController.ComputeCommands(
                 scope,
@@ -170,10 +161,7 @@ public sealed class MatchTickCoordinator : IDisposable
                 botParticipant.ShipId,
                 matchRecord.MatchId,
                 routingKey))
-            .Aggregate(0, (count, botMessage) =>
-            {
-                _ = _primaryRouter.TryDispatch(botMessage);
-                return count + 1;
-            });
+            .ToArray();
+        Array.ForEach(commands, message => _primaryRouter.TryDispatch(message));
     }
 }

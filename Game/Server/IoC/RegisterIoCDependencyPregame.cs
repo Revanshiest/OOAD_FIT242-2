@@ -12,6 +12,7 @@ namespace GameServer.IoC;
 
 public sealed class RegisterIoCDependencyPregame : ICommand
 {
+    public const string FailureHandlerKey = "Server.Pregame.FailureHandler";
     public const string ModeKey = "Server.Pregame.Mode";
     public const string ConfigurationKey = "Server.Matchmaking.Configuration";
     public const string PoolKey = "Server.Matchmaking.Pool";
@@ -92,7 +93,7 @@ public sealed class RegisterIoCDependencyPregame : ICommand
             _primaryRouter,
             botController,
             _configuration,
-            _timeProvider);
+            _timeProvider, ResolveOrDefault<ICommandFailureHandler>(FailureHandlerKey, () => new CommandFailureDispatcher()));
 
         CombatCommandRegistrar.Register(
             _commandDeserializer,

@@ -42,12 +42,10 @@ public static class Program
         AuthConfiguration authConfiguration = AuthEnvironment.Read();
         AuthDomainEventBus eventBus = new();
         TimeProvider timeProvider = TimeProvider.System;
-        MailpitSmtpVerificationCodeMailGateway mailGateway = new(authConfiguration);
-        AuthModule authModule = AuthModuleFactory.CreatePersistent(
-            authConfiguration,
-            mailGateway,
-            timeProvider,
-            eventBus);
+        AuthProfile auth = new(authConfiguration, AuthStorage.Persistent(authConfiguration.StoragePath),
+            new MailpitSmtpVerificationCodeMailGateway(authConfiguration.Smtp), timeProvider, eventBus);
+        new RegisterIoCDependencyAuth(auth).Execute();
+        var authModule = Ioc.Resolve<AuthModule>(RegisterIoCDependencyAuth.ModuleKey);
 
         JsonServerCommandDeserializer commandDeserializer = new(timeProvider);
         GameWorkerSettings workerSettings = GameWorkerSettings.CreateDefault();
@@ -71,9 +69,9 @@ public static class Program
             reshardingTable);
         workerPool.AttachRouter(primaryRouter);
 
-        _ = Enumerable.Range(0, options.WorkerCount)
-            .Select(_ => workerPool.StartWorker())
-            .ToArray();
+        try
+        {
+            Array.ForEach(Enumerable.Range(0, options.WorkerCount).ToArray(), _ => workerPool.StartWorker());
 
         new RegisterIoCDependencyPregame(
             authModule.PregameEntryGateway,
@@ -86,11 +84,11 @@ public static class Program
 
         WorkerMatchLauncher matchCreationPort =
             Ioc.Resolve<WorkerMatchLauncher>(RegisterIoCDependencyPregame.MatchCreationPortKey);
-        MatchTickCoordinator tickCoordinator =
+        using MatchTickCoordinator tickCoordinator =
             Ioc.Resolve<MatchTickCoordinator>(RegisterIoCDependencyPregame.TickCoordinatorKey);
         PregameHttpRouteHandler pregameHttpHandler =
             Ioc.Resolve<PregameHttpRouteHandler>(RegisterIoCDependencyPregame.HttpHandlerKey);
-        AuthHttpRouteHandler authHttpHandler = new(authModule.AuthService);
+        var authHttpHandler = Ioc.Resolve<IHttpRequestHandler>(RegisterIoCDependencyAuth.HttpHandlerKey);
         StaticFileHttpRouteHandler staticFileHandler = new(options.WebRootDirectory);
         HttpRouteTable compositeHandler = new([
             authHttpHandler,
@@ -98,7 +96,7 @@ public static class Program
             staticFileHandler
         ]);
 
-        SessionTokenAuthenticator sessionAuthenticator = new(authModule.SessionService);
+        var sessionAuthenticator = Ioc.Resolve<IAuthenticator>(RegisterIoCDependencyAuth.SessionAuthenticatorKey);
         GameItemOwnershipAdmissionRule ownershipRule = new(matchCreationPort.TryGetGameScopeById, commandDeserializer.Permissions);
         Endpoint endpoint = new(
             sessionAuthenticator,
@@ -123,18 +121,26 @@ public static class Program
         Console.WriteLine($"Health endpoint: http://{options.BindAddress}:{options.Port}/");
 
         using ManualResetEventSlim shutdownEvent = new(false);
-        Console.CancelKeyPress += (_, eventArgs) =>
+        void Shutdown(object? sender, ConsoleCancelEventArgs eventArgs)
         {
             eventArgs.Cancel = true;
             shutdownEvent.Set();
-        };
-
-        shutdownEvent.Wait();
-        httpAdapter.Stop();
-        tickCoordinator.Stop();
-        workerPool.StopAll();
-        Console.WriteLine("Server stopped cleanly.");
+        }
+        Console.CancelKeyPress += Shutdown;
+        try
+        {
+            shutdownEvent.Wait();
+        }
+        finally
+        {
+            Console.CancelKeyPress -= Shutdown;
+        }
         return 0;
+        }
+        finally
+        {
+            workerPool.StopAll();
+        }
     }
 
     private sealed class RecordingConsoleOverflowSink : ITransitOverflowSink

@@ -273,7 +273,7 @@ public sealed class MatchmakingAndLobbyTests
         Assert.Contains(afterRemove.ApprovedRules, rule => rule.RuleId == rapidReload.RuleId);
 
         MatchRecord launchedMatch = harness.LobbyService.JoinLobby(guest, firstLobby.InviteCode)
-            .Match(result => result.Match, failure => throw new InvalidOperationException(failure.Message));
+            .Match(result => Assert.IsType<MatchRecord>(result.Match), failure => throw new InvalidOperationException(failure.Message));
         Assert.Equal(2, DefaultRuleCatalog.ReadIntRule(launchedMatch.RuleSet, DefaultRuleCatalog.FireCooldownRuleId, 0));
         Assert.Equal(20, DefaultRuleCatalog.ReadIntRule(launchedMatch.RuleSet, DefaultRuleCatalog.ProjectileDamageRuleId, 0));
 
