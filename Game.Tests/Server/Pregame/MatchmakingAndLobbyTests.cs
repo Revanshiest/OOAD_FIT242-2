@@ -219,7 +219,7 @@ public sealed class MatchmakingAndLobbyTests
         Assert.Contains(
             approved.Match(model => model.ApprovedRules, _ => []),
             rule => rule.RuleId == DefaultRuleCatalog.ProjectileDamageRuleId && rule.Value == "40");
-        Assert.Equal(40, DefaultRuleCatalog.ReadIntRule(harness.RuleCatalog.BuildEffectiveRuleSet(classic), DefaultRuleCatalog.ProjectileDamageRuleId, 0));
+        Assert.Equal(40, DefaultRuleCatalog.ReadIntRule(harness.RuleCatalog.BuildRuleSetForPlayer(classic, player.PlayerId), DefaultRuleCatalog.ProjectileDamageRuleId, 0));
 
         Assert.Equal(
             PregameErrorCode.InvalidRule,

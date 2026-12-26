@@ -41,4 +41,7 @@ public sealed record GameRuleDefinition(string RuleId, string Name, string Value
 
 public sealed record GameRuleSet(
     GameRuleSetId RuleSetId,
-    ImmutableArray<GameRuleDefinition> Rules);
+    ImmutableArray<GameRuleDefinition> Rules)
+{
+    public string Version { get; init; } = string.Empty;
+}

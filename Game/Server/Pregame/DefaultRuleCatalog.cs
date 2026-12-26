@@ -28,16 +28,17 @@ public sealed class DefaultRuleCatalog : IRuleApprovalPort, IPregameRuleSelectio
     private readonly ImmutableDictionary<GameRuleSetId, GameRuleSet> _presetsById;
     private readonly ImmutableArray<GameRuleSet> _presets;
     private readonly ImmutableArray<GameRuleDefinition> _availableOptionalRules;
-    private readonly ConcurrentDictionary<PlayerRuleKey, RuleSelectionReadModel> _readModelsByPlayerAndRuleSet = new();
-    private readonly ConcurrentDictionary<GameRuleSetId, ImmutableArray<GameRuleDefinition>> _approvedRulesByRuleSet = new();
+    private readonly ConcurrentDictionary<PlayerRuleKey, ImmutableArray<GameRuleDefinition>> _changes = new();
+    public RuleBook Book { get; }
 
-    public DefaultRuleCatalog(AuthDomainEventBus eventBus, TimeProvider timeProvider)
+    public DefaultRuleCatalog(AuthDomainEventBus eventBus, TimeProvider timeProvider, RuleBook? book = null)
     {
         _eventBus = eventBus ?? throw new ArgumentNullException(nameof(eventBus));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
-        _presets = BuildDefaultPresets();
+        Book = book ?? DuelBalance.Create(MatchmakingConfiguration.CreateDefault());
+        _presets = Book.Presets;
         _presetsById = _presets.ToImmutableDictionary(ruleSet => ruleSet.RuleSetId);
-        _availableOptionalRules = BuildAvailableOptionalRules();
+        _availableOptionalRules = Book.Suggestions;
     }
 
     public ImmutableArray<GameRuleSet> GetPresets() => _presets;
@@ -85,15 +86,8 @@ public sealed class DefaultRuleCatalog : IRuleApprovalPort, IPregameRuleSelectio
                 _ = StartSelectingRules(command);
                 _ = OpenSelectionWindow(new OpenRuleSelectionWindowCommand(command.Player, command.RuleSetId));
 
-                PlayerRuleKey key = new(command.Player.PlayerId, command.RuleSetId);
-                ImmutableArray<GameRuleDefinition> existingApproved = _readModelsByPlayerAndRuleSet.TryGetValue(
-                    key,
-                    out RuleSelectionReadModel? existingModel)
-                    ? existingModel.ApprovedRules
-                    : [];
-                RuleSelectionReadModel readModel = CreateReadModel(command.Player, command.RuleSetId, preset, existingApproved);
-                _readModelsByPlayerAndRuleSet[key] = readModel;
-                return PregameResult<RuleSelectionReadModel>.Success(readModel);
+                return PregameResult<RuleSelectionReadModel>.Success(
+                    CreateReadModel(command.Player, command.RuleSetId, preset, Changes(command.Player.PlayerId, command.RuleSetId)));
             },
             () => PregameResult<RuleSelectionReadModel>.Fail(
                 PregameErrorCode.RuleSetNotFound,
@@ -117,11 +111,6 @@ public sealed class DefaultRuleCatalog : IRuleApprovalPort, IPregameRuleSelectio
     {
         ArgumentNullException.ThrowIfNull(command);
 
-        _ = _approvedRulesByRuleSet.AddOrUpdate(
-            command.RuleSetId,
-            _ => [command.Rule],
-            (_, existingRules) => MergeRule(existingRules, command.Rule));
-
         SelectedRuleIncludedInGameRulesEvent includedEvent = new(
             command.RuleSetId,
             command.Rule,
@@ -134,33 +123,23 @@ public sealed class DefaultRuleCatalog : IRuleApprovalPort, IPregameRuleSelectio
     {
         ArgumentNullException.ThrowIfNull(command);
 
-        if (string.IsNullOrWhiteSpace(command.Rule.RuleId) || string.IsNullOrWhiteSpace(command.Rule.Name))
-        {
-            return PregameResult<RuleSelectionReadModel>.Fail(
-                PregameErrorCode.InvalidRule,
-                "Rule identifier and name must not be empty.");
-        }
+        return Book.Validate(command.Rule).Match(
+            rule => Approve(command with { Rule = rule }),
+            () => PregameResult<RuleSelectionReadModel>.Fail(PregameErrorCode.InvalidRule, "Unsupported rule or value."));
+    }
 
+    private PregameResult<RuleSelectionReadModel> Approve(ApproveRuleInRuleListCommand command)
+    {
         return TryGetPreset(command.RuleSetId).Match(
             preset =>
             {
                 _ = BeginApproval(command);
                 _ = IncludeRule(new AddRuleToGameRuleListCommand(command.RuleSetId, command.Rule));
 
-                PlayerRuleKey key = new(command.Player.PlayerId, command.RuleSetId);
-                RuleSelectionReadModel previousModel = _readModelsByPlayerAndRuleSet.TryGetValue(
-                    key,
-                    out RuleSelectionReadModel? existingModel)
-                    ? existingModel
-                    : CreateReadModel(command.Player, command.RuleSetId, preset, []);
-                ImmutableArray<GameRuleDefinition> updatedApproved = MergeRule(previousModel.ApprovedRules, command.Rule);
-                RuleSelectionReadModel updatedModel = previousModel with
-                {
-                    ApprovedRules = updatedApproved,
-                    UpdatedAtUtc = _timeProvider.GetUtcNow()
-                };
-                _readModelsByPlayerAndRuleSet[key] = updatedModel;
-                return PregameResult<RuleSelectionReadModel>.Success(updatedModel);
+                var changes = _changes.AddOrUpdate(new(command.Player.PlayerId, command.RuleSetId),
+                    [command.Rule], (_, current) => MergeRule(current, command.Rule));
+                return PregameResult<RuleSelectionReadModel>.Success(
+                    CreateReadModel(command.Player, command.RuleSetId, preset, changes));
             },
             () => PregameResult<RuleSelectionReadModel>.Fail(
                 PregameErrorCode.RuleSetNotFound,
@@ -184,20 +163,9 @@ public sealed class DefaultRuleCatalog : IRuleApprovalPort, IPregameRuleSelectio
         return TryGetPreset(ruleSetId).Match(
             preset =>
             {
-                PlayerRuleKey key = new(player.PlayerId, ruleSetId);
-                RuleSelectionReadModel previousModel = _readModelsByPlayerAndRuleSet.TryGetValue(
-                    key,
-                    out RuleSelectionReadModel? existingModel)
-                    ? existingModel
-                    : CreateReadModel(player, ruleSetId, preset, []);
-                ImmutableArray<GameRuleDefinition> updatedApproved = RemoveRuleById(previousModel.ApprovedRules, ruleId);
-                RuleSelectionReadModel updatedModel = previousModel with
-                {
-                    ApprovedRules = updatedApproved,
-                    UpdatedAtUtc = _timeProvider.GetUtcNow()
-                };
-                _readModelsByPlayerAndRuleSet[key] = updatedModel;
-                return PregameResult<RuleSelectionReadModel>.Success(updatedModel);
+                var changes = _changes.AddOrUpdate(new(player.PlayerId, ruleSetId),
+                    [], (_, current) => RemoveRuleById(current, ruleId));
+                return PregameResult<RuleSelectionReadModel>.Success(CreateReadModel(player, ruleSetId, preset, changes));
             },
             () => PregameResult<RuleSelectionReadModel>.Fail(
                 PregameErrorCode.RuleSetNotFound,
@@ -208,16 +176,12 @@ public sealed class DefaultRuleCatalog : IRuleApprovalPort, IPregameRuleSelectio
     {
         ArgumentNullException.ThrowIfNull(player);
 
-        PlayerRuleKey key = new(player.PlayerId, ruleSetId);
-        if (_readModelsByPlayerAndRuleSet.TryGetValue(key, out RuleSelectionReadModel? storedModel))
-        {
-            return Option<RuleSelectionReadModel>.Some(storedModel);
-        }
-
-        return TryGetPreset(ruleSetId).Match(
-            preset => Option<RuleSelectionReadModel>.Some(CreateReadModel(player, ruleSetId, preset, [])),
-            () => Option<RuleSelectionReadModel>.None);
+        return TryGetPreset(ruleSetId).Map(preset =>
+            CreateReadModel(player, ruleSetId, preset, Changes(player.PlayerId, ruleSetId)));
     }
+
+    private ImmutableArray<GameRuleDefinition> Changes(PlayerId playerId, GameRuleSetId id) =>
+        _changes.GetValueOrDefault(new PlayerRuleKey(playerId, id), []);
 
     public Option<GameRuleDefinition> FindOptionalRuleById(string ruleId)
     {
@@ -228,33 +192,19 @@ public sealed class DefaultRuleCatalog : IRuleApprovalPort, IPregameRuleSelectio
             : Option<GameRuleDefinition>.Some(matchedRule);
     }
 
-    public GameRuleSet BuildEffectiveRuleSet(GameRuleSetId ruleSetId)
-    {
-        ImmutableArray<GameRuleDefinition> approvedRules = _approvedRulesByRuleSet.GetValueOrDefault(ruleSetId, []);
-        return BuildEffectiveRuleSet(ruleSetId, approvedRules);
-    }
+    public GameRuleSet BuildEffectiveRuleSet(GameRuleSetId ruleSetId) =>
+        _presetsById.TryGetValue(ruleSetId, out var preset) ? preset
+            : throw new ArgumentException("Unknown preset.", nameof(ruleSetId));
 
-    public GameRuleSet BuildEffectiveRuleSet(
-        GameRuleSetId ruleSetId,
-        ImmutableArray<GameRuleDefinition> approvedRules)
+    public GameRuleSet BuildEffectiveRuleSet(GameRuleSetId ruleSetId, ImmutableArray<GameRuleDefinition> approvedRules)
     {
-        GameRuleSet baseRuleSet = TryGetPreset(ruleSetId).GetValueOrDefault(_presets[0]);
-        ImmutableArray<GameRuleDefinition> normalizedApproved = approvedRules.IsDefault ? [] : approvedRules;
-        ImmutableArray<GameRuleDefinition> mergedRules = normalizedApproved.Aggregate(
-            baseRuleSet.Rules,
-            MergeRule);
-        return new GameRuleSet(baseRuleSet.RuleSetId, mergedRules);
+        var preset = BuildEffectiveRuleSet(ruleSetId);
+        return preset with { Rules = Book.Apply(preset.Rules, approvedRules.IsDefault ? [] : approvedRules) };
     }
 
     public GameRuleSet BuildRuleSetForPlayer(GameRuleSetId ruleSetId, PlayerId playerId)
     {
-        PlayerRuleKey key = new(playerId, ruleSetId);
-        ImmutableArray<GameRuleDefinition> approvedRules = _readModelsByPlayerAndRuleSet.TryGetValue(
-            key,
-            out RuleSelectionReadModel? storedModel)
-            ? storedModel.ApprovedRules
-            : [];
-        return BuildEffectiveRuleSet(ruleSetId, approvedRules);
+        return BuildEffectiveRuleSet(ruleSetId, Changes(playerId, ruleSetId));
     }
 
     public RuleSelectionReadModel CreateReadModelForLobby(
@@ -263,13 +213,13 @@ public sealed class DefaultRuleCatalog : IRuleApprovalPort, IPregameRuleSelectio
         ImmutableArray<GameRuleDefinition> lobbyApprovedRules,
         DateTimeOffset updatedAtUtc)
     {
-        GameRuleSet preset = TryGetPreset(ruleSetId).GetValueOrDefault(_presets[0]);
+        GameRuleSet preset = BuildEffectiveRuleSet(ruleSetId);
         ImmutableArray<GameRuleDefinition> normalizedApproved = lobbyApprovedRules.IsDefault ? [] : lobbyApprovedRules;
         return new RuleSelectionReadModel(
             player.PlayerId,
             player.SessionId,
             ruleSetId,
-            [.. preset.Rules, .. _availableOptionalRules],
+            preset.Rules,
             normalizedApproved,
             updatedAtUtc);
     }
@@ -307,7 +257,7 @@ public sealed class DefaultRuleCatalog : IRuleApprovalPort, IPregameRuleSelectio
             player.PlayerId,
             player.SessionId,
             ruleSetId,
-            [.. preset.Rules, .. _availableOptionalRules],
+            preset.Rules,
             approvedRules,
             _timeProvider.GetUtcNow());
 
@@ -315,59 +265,6 @@ public sealed class DefaultRuleCatalog : IRuleApprovalPort, IPregameRuleSelectio
         ImmutableArray<GameRuleDefinition> existingRules,
         GameRuleDefinition newRule) =>
         [.. existingRules.Where(rule => !string.Equals(rule.RuleId, newRule.RuleId, StringComparison.OrdinalIgnoreCase)), newRule];
-
-    private static ImmutableArray<GameRuleSet> BuildDefaultPresets() =>
-    [
-        new GameRuleSet(
-            new GameRuleSetId(ClassicDuelId),
-            [
-                new GameRuleDefinition(ArenaWidthRuleId, "Arena Width", "1200"),
-                new GameRuleDefinition(ArenaHeightRuleId, "Arena Height", "800"),
-                new GameRuleDefinition(ShipHealthRuleId, "Ship Health", "100"),
-                new GameRuleDefinition(MeteoriteCountRuleId, "Meteorites", "4"),
-                new GameRuleDefinition(MaxTicksRuleId, "Max Ticks", "1800"),
-                new GameRuleDefinition(ProjectileDamageRuleId, "Torpedo Damage", "20"),
-                new GameRuleDefinition(FireCooldownRuleId, "Reload Ticks", "5"),
-                new GameRuleDefinition(ShipMaxSpeedRuleId, "Max Speed", "16"),
-                new GameRuleDefinition(BotFallbackRuleId, "Bot Fallback", "true")
-            ]),
-        new GameRuleSet(
-            new GameRuleSetId(RapidSkirmishId),
-            [
-                new GameRuleDefinition(ArenaWidthRuleId, "Arena Width", "1000"),
-                new GameRuleDefinition(ArenaHeightRuleId, "Arena Height", "680"),
-                new GameRuleDefinition(ShipHealthRuleId, "Ship Health", "60"),
-                new GameRuleDefinition(MeteoriteCountRuleId, "Meteorites", "2"),
-                new GameRuleDefinition(MaxTicksRuleId, "Max Ticks", "1200"),
-                new GameRuleDefinition(ProjectileDamageRuleId, "Torpedo Damage", "25"),
-                new GameRuleDefinition(FireCooldownRuleId, "Reload Ticks", "3"),
-                new GameRuleDefinition(ShipMaxSpeedRuleId, "Max Speed", "20"),
-                new GameRuleDefinition(BotFallbackRuleId, "Bot Fallback", "true")
-            ]),
-        new GameRuleSet(
-            new GameRuleSetId(AsteroidGauntletId),
-            [
-                new GameRuleDefinition(ArenaWidthRuleId, "Arena Width", "1400"),
-                new GameRuleDefinition(ArenaHeightRuleId, "Arena Height", "900"),
-                new GameRuleDefinition(ShipHealthRuleId, "Ship Health", "120"),
-                new GameRuleDefinition(MeteoriteCountRuleId, "Meteorites", "8"),
-                new GameRuleDefinition(MaxTicksRuleId, "Max Ticks", "2400"),
-                new GameRuleDefinition(ProjectileDamageRuleId, "Torpedo Damage", "20"),
-                new GameRuleDefinition(FireCooldownRuleId, "Reload Ticks", "5"),
-                new GameRuleDefinition(ShipMaxSpeedRuleId, "Max Speed", "15"),
-                new GameRuleDefinition(BotFallbackRuleId, "Bot Fallback", "true")
-            ])
-    ];
-
-    private static ImmutableArray<GameRuleDefinition> BuildAvailableOptionalRules() =>
-    [
-        new GameRuleDefinition(ProjectileDamageRuleId, "Heavy Torpedoes", "35"),
-        new GameRuleDefinition(FireCooldownRuleId, "Rapid Reload", "2"),
-        new GameRuleDefinition(MeteoriteCountRuleId, "Dense Asteroid Field", "10"),
-        new GameRuleDefinition(ShipMaxSpeedRuleId, "Overdrive Thrusters", "22"),
-        new GameRuleDefinition(ShipHealthRuleId, "Reinforced Hull", "160"),
-        new GameRuleDefinition(BotFallbackRuleId, "Bot Fallback Enabled", "true")
-    ];
 
     private readonly record struct PlayerRuleKey(PlayerId PlayerId, GameRuleSetId RuleSetId);
 }

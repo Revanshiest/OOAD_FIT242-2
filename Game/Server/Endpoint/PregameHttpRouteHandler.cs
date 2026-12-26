@@ -479,14 +479,16 @@ public sealed class PregameHttpRouteHandler : IAuthHttpRequestHandler
             })
         };
 
-    private static object MapReadModel(RuleSelectionReadModel readModel) =>
+    private object MapReadModel(RuleSelectionReadModel readModel) =>
         new
         {
             playerId = readModel.PlayerId.Value,
             sessionId = readModel.SessionId.Value,
             ruleSetId = readModel.RuleSetId.Value,
+            version = _ruleCatalog.Book.Version,
             availableRules = readModel.AvailableRules.Select(rule => new
             {
+                range = _ruleCatalog.Book.Range(rule.RuleId),
                 ruleId = rule.RuleId,
                 name = rule.Name,
                 value = rule.Value

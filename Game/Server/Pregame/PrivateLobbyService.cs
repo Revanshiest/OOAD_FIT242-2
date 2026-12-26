@@ -165,20 +165,24 @@ public sealed class PrivateLobbyService
         ArgumentNullException.ThrowIfNull(actorPlayer);
         ArgumentNullException.ThrowIfNull(rule);
 
-        if (string.IsNullOrWhiteSpace(rule.RuleId) || string.IsNullOrWhiteSpace(rule.Name))
-        {
-            return PregameResult<RuleSelectionReadModel>.Fail(
-                PregameErrorCode.InvalidRule,
-                "Rule identifier and name must not be empty.");
-        }
+        return _ruleCatalog.Book.Validate(rule).Match(
+            normalized => ApplyRule(actorPlayer, rawInviteCode, normalized),
+            () => PregameResult<RuleSelectionReadModel>.Fail(PregameErrorCode.InvalidRule, "Unsupported rule or value."));
+    }
 
+    private PregameResult<RuleSelectionReadModel> ApplyRule(AuthenticatedPlayerContext actorPlayer,
+        string rawInviteCode, GameRuleDefinition rule)
+    {
         return GetEditableHostLobby(actorPlayer, rawInviteCode).Match(
             existingLobby =>
             {
                 ImmutableArray<GameRuleDefinition> updatedRules =
                     DefaultRuleCatalog.MergeRuleDefinition(existingLobby.EffectiveApprovedRules, rule);
                 PrivateLobby updatedLobby = existingLobby with { ApprovedRules = updatedRules };
-                _ = _lobbiesByCode.TryUpdate(existingLobby.InviteCode, updatedLobby, existingLobby);
+                if (!_lobbiesByCode.TryUpdate(existingLobby.InviteCode, updatedLobby, existingLobby))
+                {
+                    return PregameResult<RuleSelectionReadModel>.Fail(PregameErrorCode.InvalidRule, "Lobby changed concurrently.");
+                }
 
                 DateTimeOffset now = _timeProvider.GetUtcNow();
                 _eventBus.Publish(new RuleProcessingStartedEvent(actorPlayer.PlayerId, existingLobby.RuleSetId, rule, now));
@@ -210,7 +214,10 @@ public sealed class PrivateLobbyService
                 ImmutableArray<GameRuleDefinition> updatedRules =
                     DefaultRuleCatalog.RemoveRuleById(existingLobby.EffectiveApprovedRules, ruleId);
                 PrivateLobby updatedLobby = existingLobby with { ApprovedRules = updatedRules };
-                _ = _lobbiesByCode.TryUpdate(existingLobby.InviteCode, updatedLobby, existingLobby);
+                if (!_lobbiesByCode.TryUpdate(existingLobby.InviteCode, updatedLobby, existingLobby))
+                {
+                    return PregameResult<RuleSelectionReadModel>.Fail(PregameErrorCode.InvalidRule, "Lobby changed concurrently.");
+                }
 
                 DateTimeOffset now = _timeProvider.GetUtcNow();
                 return PregameResult<RuleSelectionReadModel>.Success(
