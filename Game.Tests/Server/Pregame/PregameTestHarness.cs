@@ -112,7 +112,7 @@ public sealed class PregameTestHarness : IDisposable
             PrimaryRouter,
             TimeProvider);
         AuthHttpHandler = new AuthHttpRouteHandler(AuthModule.AuthService);
-        CompositeHttpHandler = new CompositeHttpRequestHandler([AuthHttpHandler, PregameHttpHandler]);
+        CompositeHttpHandler = new HttpRouteTable([AuthHttpHandler, PregameHttpHandler]);
     }
 
     public FixedTimeProvider TimeProvider { get; }
@@ -161,7 +161,7 @@ public sealed class PregameTestHarness : IDisposable
 
     public AuthHttpRouteHandler AuthHttpHandler { get; }
 
-    public CompositeHttpRequestHandler CompositeHttpHandler { get; }
+    public HttpRouteTable CompositeHttpHandler { get; }
 
     public async Task<(AuthenticatedPlayerContext Context, string AccessToken)> RegisterAndAuthenticateAsync(
         string playerId,

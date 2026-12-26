@@ -6,7 +6,7 @@ public sealed record VerificationChallengeIssuedResult(
     VerificationChallengeId ChallengeId,
     PlayerId PlayerId,
     AuthFlowType FlowType,
-    DateTimeOffset ExpiresAtUtc);
+    DateTimeOffset ExpiresAtUtc, int CodeLength);
 
 public sealed record AuthenticationCompletedResult(
     IssuedPlayerSession Session,

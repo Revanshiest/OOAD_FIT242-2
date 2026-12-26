@@ -18,7 +18,7 @@ public sealed class RegisterIoCDependencyAuth : ICommand
 
     private readonly AuthProfile _profile;
 
-    public RegisterIoCDependencyAuth() : this(AuthConfiguration.FromEnvironment(), TimeProvider.System)
+    public RegisterIoCDependencyAuth() : this(AuthEnvironment.Read(), TimeProvider.System)
     {
     }
 

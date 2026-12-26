@@ -6,7 +6,7 @@ using GameServer.Auth.Domain;
 
 namespace GameServer.Endpoint;
 
-public sealed class AuthHttpRouteHandler : IAuthHttpRequestHandler
+public sealed class AuthHttpRouteHandler : IHttpRequestHandler
 {
     private const string BearerPrefix = "Bearer ";
     private const string PlayerIdFieldName = "playerId";
@@ -39,6 +39,7 @@ public sealed class AuthHttpRouteHandler : IAuthHttpRequestHandler
             [AuthErrorCode.ChallengeAlreadyUsed] = HttpStatusCode.Conflict,
             [AuthErrorCode.ChallengeAttemptsExhausted] = HttpStatusCode.TooManyRequests,
             [AuthErrorCode.ResendCooldownActive] = HttpStatusCode.TooManyRequests,
+            [AuthErrorCode.DeliveryUnconfirmed] = HttpStatusCode.BadGateway,
             [AuthErrorCode.MailDeliveryFailed] = HttpStatusCode.BadGateway,
             [AuthErrorCode.MailDeliveryTimedOut] = HttpStatusCode.GatewayTimeout,
             [AuthErrorCode.InvalidSessionToken] = HttpStatusCode.Unauthorized,
@@ -193,6 +194,7 @@ public sealed class AuthHttpRouteHandler : IAuthHttpRequestHandler
                     challengeId = issued.ChallengeId.Value,
                     playerId = issued.PlayerId.Value,
                     flowType = issued.FlowType.ToString(),
+                    codeLength = issued.CodeLength,
                     expiresAtUtc = issued.ExpiresAtUtc
                 }),
             CreateFailureResponse);

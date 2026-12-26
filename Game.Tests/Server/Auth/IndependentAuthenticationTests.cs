@@ -31,6 +31,26 @@ public sealed class IndependentAuthenticationTests
     }
 
     [Fact]
+    public async Task UnknownDeliveryFailureDoesNotExposeDetailsOrRepeatAnUncertainSend()
+    {
+        var delivery = new Mock<IVerificationDelivery>();
+        delivery.Setup(channel => channel.DeliverAsync(It.IsAny<VerificationNotice>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ApplicationException("sensitive provider response"));
+        var profile = new AuthProfile(new() { PasswordHashIterations = PasswordHash.MinimumIterations },
+            AuthStorage.InMemory(), delivery.Object, TimeProvider.System, new AuthDomainEventBus());
+        var service = AuthModuleFactory.Build(profile).AuthService;
+        var request = new CreateAccountCommand("pilot", "pilot@example.org", "StrongPassword123");
+
+        var first = await service.CreateAccountAsync(request, default);
+        var retry = await service.CreateAccountAsync(request, default);
+
+        Assert.True(first.IsFailure);
+        Assert.DoesNotContain("sensitive", first.Failure.Message);
+        Assert.Equal(AuthErrorCode.ResendCooldownActive, retry.Failure.ErrorCode);
+        delivery.Verify(channel => channel.DeliverAsync(It.IsAny<VerificationNotice>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
     public async Task ConcurrentRequestsReserveCooldownBeforeCallingTransport()
     {
         var pending = new TaskCompletionSource<AuthResult<AuthUnit>>(TaskCreationOptions.RunContinuationsAsynchronously);

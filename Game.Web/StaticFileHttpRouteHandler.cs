@@ -3,7 +3,7 @@ using System.Net;
 
 namespace GameWeb;
 
-public sealed class StaticFileHttpRouteHandler : GameServer.Endpoint.IAuthHttpRequestHandler
+public sealed class StaticFileHttpRouteHandler : GameServer.Endpoint.IHttpRequestHandler
 {
     public const string ContentSecurityPolicyValue =
         "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";

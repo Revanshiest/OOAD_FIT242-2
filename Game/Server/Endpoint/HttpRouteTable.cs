@@ -2,13 +2,13 @@ using System.Net;
 
 namespace GameServer.Endpoint;
 
-public sealed class CompositeHttpRequestHandler(IEnumerable<IAuthHttpRequestHandler> handlers) : IAuthHttpRequestHandler
+public sealed class HttpRouteTable(IEnumerable<IHttpRequestHandler> handlers) : IHttpRequestHandler
 {
     private static readonly AuthHttpResponse NotFoundResponse = new(
         HttpStatusCode.NotFound,
         """{"errorCode":"RouteNotFound","message":"Requested route was not found."}""");
 
-    private readonly IAuthHttpRequestHandler[] _handlers =
+    private readonly IHttpRequestHandler[] _handlers =
         (handlers ?? throw new ArgumentNullException(nameof(handlers))).ToArray();
 
     public bool CanHandle(string path) =>
@@ -18,7 +18,7 @@ public sealed class CompositeHttpRequestHandler(IEnumerable<IAuthHttpRequestHand
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        IAuthHttpRequestHandler? matchingHandler = _handlers.FirstOrDefault(handler => handler.CanHandle(request.Path));
+        IHttpRequestHandler? matchingHandler = _handlers.FirstOrDefault(handler => handler.CanHandle(request.Path));
         return matchingHandler is null
             ? Task.FromResult(NotFoundResponse)
             : matchingHandler.HandleAsync(request, cancellationToken);

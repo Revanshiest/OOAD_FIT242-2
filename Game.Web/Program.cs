@@ -39,7 +39,7 @@ public static class Program
         new RegisterIoCDependencyServerItemAdapters().Execute();
         new RegisterIoCDependencyServerRouter().Execute();
 
-        AuthConfiguration authConfiguration = AuthConfiguration.FromEnvironment();
+        AuthConfiguration authConfiguration = AuthEnvironment.Read();
         AuthDomainEventBus eventBus = new();
         TimeProvider timeProvider = TimeProvider.System;
         MailpitSmtpVerificationCodeMailGateway mailGateway = new(authConfiguration);
@@ -92,7 +92,7 @@ public static class Program
             Ioc.Resolve<PregameHttpRouteHandler>(RegisterIoCDependencyPregame.HttpHandlerKey);
         AuthHttpRouteHandler authHttpHandler = new(authModule.AuthService);
         StaticFileHttpRouteHandler staticFileHandler = new(options.WebRootDirectory);
-        CompositeHttpRequestHandler compositeHandler = new([
+        HttpRouteTable compositeHandler = new([
             authHttpHandler,
             pregameHttpHandler,
             staticFileHandler

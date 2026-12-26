@@ -14,11 +14,10 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
     private const string HealthStatusJson = """{"status":"running"}""";
     private readonly JsonSerializerOptions responseSerializerOptions = new(JsonSerializerDefaults.Web);
     private readonly IEndpoint _endpoint;
-    private readonly IAuthHttpRequestHandler _authRequestHandler;
+    private readonly IHttpRequestHandler _routeHandler;
     private readonly HttpListener _listener = new();
     private readonly Dictionary<string, Action<HttpListenerContext>> _methodHandlers;
     private readonly object _lifecycle = new();
-    private Thread? _acceptLoopThread;
     private int _isStopped;
     private int _requestsInProgress;
 
@@ -36,29 +35,29 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
         }.ToFrozenDictionary();
 
     public HttpListenerEndpointAdapter(IEndpoint endpoint, int port)
-        : this(endpoint, port, new NullAuthHttpRequestHandler(), "127.0.0.1")
+        : this(endpoint, port, new NullHttpRequestHandler(), "127.0.0.1")
     {
     }
 
-    public HttpListenerEndpointAdapter(IEndpoint endpoint, int port, IAuthHttpRequestHandler authRequestHandler)
-        : this(endpoint, port, authRequestHandler, "127.0.0.1")
+    public HttpListenerEndpointAdapter(IEndpoint endpoint, int port, IHttpRequestHandler routeHandler)
+        : this(endpoint, port, routeHandler, "127.0.0.1")
     {
     }
 
     public HttpListenerEndpointAdapter(
         IEndpoint endpoint,
         int port,
-        IAuthHttpRequestHandler authRequestHandler,
+        IHttpRequestHandler routeHandler,
         string bindAddress)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
-        ArgumentNullException.ThrowIfNull(authRequestHandler);
+        ArgumentNullException.ThrowIfNull(routeHandler);
         ArgumentOutOfRangeException.ThrowIfLessThan(port, 1, nameof(port));
         ArgumentOutOfRangeException.ThrowIfGreaterThan(port, MaximumPortNumber, nameof(port));
         string normalizedHost = ValidateBindAddress(bindAddress);
 
         _endpoint = endpoint;
-        _authRequestHandler = authRequestHandler;
+        _routeHandler = routeHandler;
         Port = port;
         BindAddress = normalizedHost;
         _listener.Prefixes.Add($"http://{normalizedHost}:{port}/");
@@ -100,62 +99,46 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
         lock (_lifecycle)
         {
             ObjectDisposedException.ThrowIf(IsStopped, this);
-            if (_acceptLoopThread is not null)
-            {
-                return;
-            }
-
+            if (_listener.IsListening) return;
             _listener.Start();
-            _acceptLoopThread = new Thread(AcceptLoop)
+            AcceptNext();
+        }
+    }
+
+    private void AcceptNext() =>
+        _ = _listener.GetContextAsync().ContinueWith(OnAccepted, TaskScheduler.Default);
+
+    private void OnAccepted(Task<HttpListenerContext> incoming)
+    {
+        try
+        {
+            var context = incoming.GetAwaiter().GetResult();
+            lock (_lifecycle)
             {
-                IsBackground = true,
-                Name = $"endpoint-http-{Port}"
-            };
-            _acceptLoopThread.Start();
+                if (IsStopped)
+                {
+                    context.Response.Close();
+                    return;
+                }
+                AcceptNext();
+            }
+            ScheduleRequest(context);
+        }
+        catch (Exception exception)
+        {
+            if (!IsStopped) global::Game.OperationFailures.Record("http.accept", exception);
         }
     }
 
     public void Stop()
     {
-        Thread? listenerThread;
         lock (_lifecycle)
         {
-            if (Interlocked.Exchange(ref _isStopped, 1) == 0)
-            {
-                _listener.Close();
-            }
-
-            listenerThread = _acceptLoopThread;
-        }
-
-        listenerThread?.Join();
-    }
-
-    public void Dispose()
-    {
-        Stop();
-    }
-
-    private void AcceptLoop()
-    {
-        while (!IsStopped && _listener.IsListening)
-        {
-            try
-            {
-                var context = _listener.GetContext();
-                ScheduleRequest(context);
-            }
-            catch (Exception exception) when (IsStopped && exception is HttpListenerException or ObjectDisposedException)
-            {
-                return;
-            }
-            catch (Exception exception)
-            {
-                global::Game.OperationFailures.Record("http.accept", exception);
-                return;
-            }
+            if (Interlocked.Exchange(ref _isStopped, 1) == 0) _listener.Close();
         }
     }
+
+    public void Dispose() => Stop();
 
     private void ScheduleRequest(HttpListenerContext context)
     {
@@ -193,9 +176,9 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
     private void DispatchByHttpMethod(HttpListenerContext context)
     {
         string path = context.Request.Url?.AbsolutePath ?? string.Empty;
-        if (_authRequestHandler.CanHandle(path))
+        if (_routeHandler.CanHandle(path))
         {
-            DispatchAuthRequest(context, path);
+            DispatchRoute(context, path);
             return;
         }
 
@@ -203,22 +186,22 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
         handler(context);
     }
 
-    private void DispatchAuthRequest(HttpListenerContext context, string path)
+    private void DispatchRoute(HttpListenerContext context, string path)
     {
         string requestBody = context.Request.HasEntityBody
             ? ReadBoundedRequestBody(context)
             : string.Empty;
-        AuthHttpRequest authRequest = new(
+        AuthHttpRequest request = new(
             context.Request.HttpMethod,
             path,
             context.Request.Headers[AuthHttpRouteHandler.AuthorizationHeaderKey],
             requestBody,
             context.Request.Url?.Query);
-        AuthHttpResponse authResponse = _authRequestHandler
-            .HandleAsync(authRequest, CancellationToken.None)
+        AuthHttpResponse response = _routeHandler
+            .HandleAsync(request, CancellationToken.None)
             .GetAwaiter()
             .GetResult();
-        WriteResponse(context, authResponse.StatusCode, authResponse.JsonBody, authResponse.ContentType, authResponse.Headers);
+        WriteResponse(context, response.StatusCode, response.JsonBody, response.ContentType, response.Headers);
     }
 
     private static void RejectUnsupportedHttpMethod(HttpListenerContext context)
@@ -281,27 +264,14 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
     private static string ReadBoundedRequestBody(HttpListenerContext context)
     {
         using var stream = context.Request.InputStream;
-        using var body = new MemoryStream();
-        var remaining = InboundMessageParser.MaxPayloadLengthBytes + 1;
-        Span<byte> buffer = stackalloc byte[4096];
-        while (remaining > 0)
-        {
-            var bytesRead = stream.Read(buffer[..Math.Min(buffer.Length, remaining)]);
-            if (bytesRead == 0)
-            {
-                break;
-            }
-
-            body.Write(buffer[..bytesRead]);
-            remaining -= bytesRead;
-        }
-
-        if (remaining == 0)
-        {
-            throw new PayloadTooLargeException("Request body exceeds the accepted byte limit.", nameof(context));
-        }
-
-        body.Position = 0;
+        const int limit = InboundMessageParser.MaxPayloadLengthBytes;
+        var length = context.Request.ContentLength64;
+        if (length > limit) throw new PayloadTooLargeException("Request body exceeds the accepted byte limit.", nameof(context));
+        var capacity = length < 0 ? limit + 1 : (int)length;
+        var bytes = new byte[capacity];
+        var read = stream.ReadAtLeast(bytes, capacity, throwOnEndOfStream: false);
+        if (read > limit) throw new PayloadTooLargeException("Request body exceeds the accepted byte limit.", nameof(context));
+        using var body = new MemoryStream(bytes, 0, read, writable: false);
         using var reader = new StreamReader(body, Encoding.UTF8);
         return reader.ReadToEnd();
     }
@@ -336,10 +306,7 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
             context.Response.Headers["Cache-Control"] = "no-store";
             if (headers is not null)
             {
-                foreach (var header in headers)
-                {
-                    context.Response.Headers[header.Key] = header.Value;
-                }
+                Array.ForEach(headers.ToArray(), header => context.Response.Headers[header.Key] = header.Value);
             }
             context.Response.ContentLength64 = responseBytes.Length;
             context.Response.OutputStream.Write(responseBytes, 0, responseBytes.Length);

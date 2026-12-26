@@ -15,13 +15,13 @@ public sealed record AuthHttpResponse(
     string ContentType = "application/json",
     IReadOnlyDictionary<string, string>? Headers = null);
 
-public interface IAuthHttpRequestHandler
+public interface IHttpRequestHandler
 {
     bool CanHandle(string path);
     Task<AuthHttpResponse> HandleAsync(AuthHttpRequest request, CancellationToken cancellationToken);
 }
 
-public sealed class NullAuthHttpRequestHandler : IAuthHttpRequestHandler
+public sealed class NullHttpRequestHandler : IHttpRequestHandler
 {
     private static readonly AuthHttpResponse NotFoundResponse = new(HttpStatusCode.NotFound, "{}");
 

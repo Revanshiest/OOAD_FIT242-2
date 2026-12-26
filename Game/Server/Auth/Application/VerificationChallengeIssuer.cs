@@ -83,14 +83,17 @@ public sealed class VerificationChallengeIssuer(
         var delivery = await _delivery.DeliverAsync(pending.Message, cancellationToken).ConfigureAwait(false);
         if (delivery.IsFailure)
         {
-            _challengeRepository.RemoveReservation(challenge.ChallengeId);
+            if (delivery.Failure.ErrorCode != AuthErrorCode.DeliveryUnconfirmed)
+            {
+                _challengeRepository.RemoveReservation(challenge.ChallengeId);
+            }
             return AuthResult<VerificationChallengeIssuedResult>.Fail(delivery.Failure);
         }
 
         var ready = challenge with { LifecycleState = new PendingChallengeState() };
         return _challengeRepository.TryUpdate(challenge, ready)
             ? AuthResult<VerificationChallengeIssuedResult>.Success(
-                new(challenge.ChallengeId, challenge.PlayerId, challenge.FlowType, challenge.ExpiresAtUtc))
+                new(challenge.ChallengeId, challenge.PlayerId, challenge.FlowType, challenge.ExpiresAtUtc, _configuration.CodeLength))
             : AuthResult<VerificationChallengeIssuedResult>.Fail(AuthErrorCode.ChallengeExpired, "Verification is no longer available.");
     }
 }

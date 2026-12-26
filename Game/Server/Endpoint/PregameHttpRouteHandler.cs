@@ -12,7 +12,7 @@ using GameServer.Scaling;
 
 namespace GameServer.Endpoint;
 
-public sealed class PregameHttpRouteHandler : IAuthHttpRequestHandler
+public sealed class PregameHttpRouteHandler : IHttpRequestHandler
 {
     private const string BearerPrefix = "Bearer ";
     private const string RuleSetIdFieldName = "ruleSetId";

@@ -23,23 +23,23 @@ public class AuthConfigurationAndFormatTests
     }
 
     [Fact]
-    public void AuthConfiguration_FromEnvironment_OverridesConfiguredValues()
+    public void AuthEnvironment_Read_OverridesConfiguredValues()
     {
         Dictionary<string, string?> values = new(StringComparer.Ordinal)
         {
-            [AuthConfiguration.SmtpHostEnvironmentVariable] = "mailpit.internal",
-            [AuthConfiguration.SmtpPortEnvironmentVariable] = "2525",
-            [AuthConfiguration.SmtpSenderEnvironmentVariable] = "auth@game.local",
-            [AuthConfiguration.SmtpTimeoutSecondsEnvironmentVariable] = "12",
-            [AuthConfiguration.OtpLengthEnvironmentVariable] = "8",
-            [AuthConfiguration.OtpTimeToLiveSecondsEnvironmentVariable] = "180",
-            [AuthConfiguration.OtpMaximumAttemptsEnvironmentVariable] = "3",
-            [AuthConfiguration.OtpCooldownSecondsEnvironmentVariable] = "30",
-            [AuthConfiguration.SessionTimeToLiveSecondsEnvironmentVariable] = "7200",
-            [AuthConfiguration.PasswordHashIterationsEnvironmentVariable] = "120000"
+            [AuthEnvironment.SmtpHostEnvironmentVariable] = "mailpit.internal",
+            [AuthEnvironment.SmtpPortEnvironmentVariable] = "2525",
+            [AuthEnvironment.SmtpSenderEnvironmentVariable] = "auth@game.local",
+            [AuthEnvironment.SmtpTimeoutSecondsEnvironmentVariable] = "12",
+            [AuthEnvironment.OtpLengthEnvironmentVariable] = "8",
+            [AuthEnvironment.OtpTimeToLiveSecondsEnvironmentVariable] = "180",
+            [AuthEnvironment.OtpMaximumAttemptsEnvironmentVariable] = "3",
+            [AuthEnvironment.OtpCooldownSecondsEnvironmentVariable] = "30",
+            [AuthEnvironment.SessionTimeToLiveSecondsEnvironmentVariable] = "7200",
+            [AuthEnvironment.PasswordHashIterationsEnvironmentVariable] = "120000"
         };
 
-        AuthConfiguration configuration = AuthConfiguration.FromEnvironment(name => values.GetValueOrDefault(name));
+        AuthConfiguration configuration = AuthEnvironment.Read(name => values.GetValueOrDefault(name));
 
         Assert.Equal("mailpit.internal", configuration.SmtpHost);
         Assert.Equal(2525, configuration.SmtpPort);
@@ -54,11 +54,11 @@ public class AuthConfigurationAndFormatTests
     }
 
     [Fact]
-    public void AuthConfiguration_FromEnvironment_RejectsNonIntegerPort()
+    public void AuthEnvironment_Read_RejectsNonIntegerPort()
     {
         Assert.Throws<FormatException>(() =>
-            AuthConfiguration.FromEnvironment(name =>
-                name == AuthConfiguration.SmtpPortEnvironmentVariable ? "not-a-port" : null));
+            AuthEnvironment.Read(name =>
+                name == AuthEnvironment.SmtpPortEnvironmentVariable ? "not-a-port" : null));
     }
 
     [Theory]

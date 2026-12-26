@@ -13,6 +13,7 @@ public readonly record struct AuthErrorCode(string Value)
     public static AuthErrorCode ChallengeAlreadyUsed => new(nameof(ChallengeAlreadyUsed));
     public static AuthErrorCode ChallengeAttemptsExhausted => new(nameof(ChallengeAttemptsExhausted));
     public static AuthErrorCode ResendCooldownActive => new(nameof(ResendCooldownActive));
+    public static AuthErrorCode DeliveryUnconfirmed => new(nameof(DeliveryUnconfirmed));
     public static AuthErrorCode MailDeliveryFailed => new(nameof(MailDeliveryFailed));
     public static AuthErrorCode MailDeliveryTimedOut => new(nameof(MailDeliveryTimedOut));
     public static AuthErrorCode InvalidSessionToken => new(nameof(InvalidSessionToken));
