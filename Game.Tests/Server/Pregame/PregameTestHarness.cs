@@ -62,9 +62,10 @@ public sealed class PregameTestHarness : IDisposable
             Configuration,
             EventBus,
             TimeProvider, mode);
+        ReservedMatchLauncher launcher = new(MatchCreationPort, MatchRegistry, EventBus, TimeProvider);
         MatchmakingPool = new MatchmakingPool(
             LaunchPolicy,
-            MatchCreationPort,
+            launcher,
             MatchRegistry,
             RuleCatalog,
             Configuration,
@@ -72,7 +73,7 @@ public sealed class PregameTestHarness : IDisposable
             TimeProvider, mode.Training);
         LobbyService = new PrivateLobbyService(
             MatchmakingPool,
-            MatchCreationPort,
+            launcher,
             RuleCatalog,
             Configuration,
             EventBus,

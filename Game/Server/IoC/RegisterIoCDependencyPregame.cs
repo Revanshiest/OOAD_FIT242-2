@@ -13,6 +13,8 @@ namespace GameServer.IoC;
 public sealed class RegisterIoCDependencyPregame : ICommand
 {
     public const string FailureHandlerKey = "Server.Pregame.FailureHandler";
+    public const string LauncherKey = "Server.Pregame.Launcher";
+    public const string ScopeReaderKey = "Server.Pregame.Scopes";
     public const string ModeKey = "Server.Pregame.Mode";
     public const string ConfigurationKey = "Server.Matchmaking.Configuration";
     public const string PoolKey = "Server.Matchmaking.Pool";
@@ -71,9 +73,12 @@ public sealed class RegisterIoCDependencyPregame : ICommand
             _configuration,
             _eventBus,
             _timeProvider, mode);
+        var provider = ResolveOrDefault<IMatchLauncher>(LauncherKey, () => matchCreationPort);
+        var scopes = ResolveOrDefault<IMatchScopeReader>(ScopeReaderKey, () => matchCreationPort);
+        ReservedMatchLauncher launcher = new(provider, matchRegistry, _eventBus, _timeProvider);
         MatchmakingPool matchmakingPool = new(
             launchPolicy,
-            matchCreationPort,
+            launcher,
             matchRegistry,
             ruleCatalog,
             _configuration,
@@ -81,7 +86,7 @@ public sealed class RegisterIoCDependencyPregame : ICommand
             _timeProvider, mode.Training);
         PrivateLobbyService lobbyService = new(
             matchmakingPool,
-            matchCreationPort,
+            launcher,
             ruleCatalog,
             _configuration,
             _eventBus,
@@ -89,7 +94,7 @@ public sealed class RegisterIoCDependencyPregame : ICommand
         MatchTickCoordinator tickCoordinator = new(
             matchRegistry,
             matchmakingPool,
-            matchCreationPort,
+            scopes,
             _primaryRouter,
             botController,
             _configuration,
@@ -106,7 +111,7 @@ public sealed class RegisterIoCDependencyPregame : ICommand
             lobbyService,
             ruleCatalog,
             matchRegistry,
-            matchCreationPort,
+            scopes,
             _workerPool,
             _primaryRouter,
             _timeProvider);

@@ -16,6 +16,7 @@ public interface IMatchLauncher
 public interface IMatchScopeReader
 {
     IReadOnlyGameScope? TryGetMatchScope(MatchId matchId);
+    IReadOnlyGameScope? TryGetGameScopeById(string gameId);
 }
 
 public sealed class MatchInitialization(TimeSpan timeout)

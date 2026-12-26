@@ -76,17 +76,6 @@ public sealed class WorkerMatchLauncher : IMatchCreationPort, IMatchLauncher, IM
     {
         ArgumentNullException.ThrowIfNull(command);
 
-        return _matchRegistry.Reserve(command, () => Start(command, botPlayerIds, explicitRuleSet)).Map(match =>
-        {
-            _eventBus.Publish(new PlayersLaunchedIntoMatchEvent(match.MatchId,
-                match.Participants.Select(item => item.PlayerId).ToImmutableArray(), match.RuleSetId, _timeProvider.GetUtcNow()));
-            return match;
-        });
-    }
-
-    private PregameResult<MatchRecord> Start(EnterMatchCommand command, ImmutableArray<PlayerId> botPlayerIds,
-        GameRuleSet? explicitRuleSet)
-    {
         if (_workerPool.WorkerCount == 0)
         {
             return PregameResult<MatchRecord>.Fail(

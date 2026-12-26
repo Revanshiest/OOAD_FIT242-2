@@ -82,8 +82,7 @@ public static class Program
             eventBus,
             timeProvider, book).Execute();
 
-        WorkerMatchLauncher matchCreationPort =
-            Ioc.Resolve<WorkerMatchLauncher>(RegisterIoCDependencyPregame.MatchCreationPortKey);
+        var matchScopes = Ioc.Resolve<IMatchScopeReader>(RegisterIoCDependencyPregame.ScopeReaderKey);
         using MatchTickCoordinator tickCoordinator =
             Ioc.Resolve<MatchTickCoordinator>(RegisterIoCDependencyPregame.TickCoordinatorKey);
         PregameHttpRouteHandler pregameHttpHandler =
@@ -97,7 +96,7 @@ public static class Program
         ]);
 
         var sessionAuthenticator = Ioc.Resolve<IAuthenticator>(RegisterIoCDependencyAuth.SessionAuthenticatorKey);
-        GameItemOwnershipAdmissionRule ownershipRule = new(matchCreationPort.TryGetGameScopeById, commandDeserializer.Permissions);
+        GameItemOwnershipAdmissionRule ownershipRule = new(matchScopes.TryGetGameScopeById, commandDeserializer.Permissions);
         Endpoint endpoint = new(
             sessionAuthenticator,
             new InboundMessageParser(),
