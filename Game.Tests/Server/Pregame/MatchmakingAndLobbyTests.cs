@@ -301,10 +301,13 @@ public sealed class MatchmakingAndLobbyTests
         AuthenticatedPlayerContext playerTwo = PregameTestHarness.CreatePlayerContext("two_pilot");
         GameRuleSetId classic = new(DefaultRuleCatalog.ClassicDuelId);
 
-        MatchId matchId = harness.MatchmakingPool
+        var waiting = harness.MatchmakingPool
             .StartSearch(new OrderStartGameCommand(playerOne, classic))
-            .Match(_ => MatchId.New(), _ => MatchId.New());
-        Assert.True(harness.MatchRegistry.TryGetMatch(matchId).IsNone);
+            .Match(status => status, failure => throw new InvalidOperationException(failure.Message));
+        Assert.Equal("Queued", waiting.State);
+        Assert.Null(waiting.MatchId);
+        Assert.Equal(1, harness.MatchmakingPool.TotalQueuedPlayerCount);
+        Assert.Empty(harness.MatchRegistry.GetActiveMatches());
 
         MatchId activeMatchId = harness.MatchmakingPool
             .StartSearch(new OrderStartGameCommand(playerTwo, classic))

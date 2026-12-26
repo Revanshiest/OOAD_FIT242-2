@@ -11,7 +11,7 @@ public sealed class MatchTickCoordinator : IDisposable
 {
     private readonly MatchRegistry _matchRegistry;
     private readonly MatchmakingPool _matchmakingPool;
-    private readonly WorkerPoolMatchCreationPort _matchCreationPort;
+    private readonly IMatchScopeReader _matchCreationPort;
     private readonly PrimaryRouter _primaryRouter;
     private readonly SimpleBotController _botController;
     private readonly MatchmakingConfiguration _configuration;
@@ -24,7 +24,7 @@ public sealed class MatchTickCoordinator : IDisposable
     public MatchTickCoordinator(
         MatchRegistry matchRegistry,
         MatchmakingPool matchmakingPool,
-        WorkerPoolMatchCreationPort matchCreationPort,
+        IMatchScopeReader matchCreationPort,
         PrimaryRouter primaryRouter,
         SimpleBotController botController,
         MatchmakingConfiguration configuration,

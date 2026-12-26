@@ -20,7 +20,7 @@ public static class CombatCommandRegistrar
     public static void Register(
         JsonServerCommandDeserializer deserializer,
         MatchmakingConfiguration configuration,
-        Action<MatchCompletionEvent> onMatchCompleted)
+        Action<MatchCompletionEvent> onMatchCompleted, MatchInitialization? initialization = null)
     {
         ArgumentNullException.ThrowIfNull(deserializer);
         ArgumentNullException.ThrowIfNull(configuration);
@@ -48,7 +48,7 @@ public static class CombatCommandRegistrar
             ItemIdArgumentName);
         deserializer.RegisterServerAction(
             CombatCommandNames.ServerInitializeMatch,
-            (arguments, targetGame) => BuildInitializeCommand(arguments, targetGame));
+            (arguments, targetGame) => BuildInitializeCommand(arguments, targetGame, initialization));
         deserializer.RegisterServerAction(
             CombatCommandNames.ServerAdvanceTick,
             (_, targetGame) => BuildTickCommand(targetGame, configuration, onMatchCompleted));
@@ -99,13 +99,14 @@ public static class CombatCommandRegistrar
         return new AdjustShipThrustCommand(targetGame.Scope, itemId, -delta, configuration.ShipMaxSpeed);
     }
 
-    private static InitializeMatchCommand BuildInitializeCommand(JsonElement arguments, GameInstance targetGame)
+    private static ICommand BuildInitializeCommand(JsonElement arguments, GameInstance targetGame, MatchInitialization? initialization)
     {
         MatchInitializationPayload payload = JsonSerializer.Deserialize<MatchInitializationPayload>(
             arguments.GetRawText(),
             SerializerOptions)
             ?? throw new ArgumentException("Match initialization payload must not be null.");
-        return new InitializeMatchCommand(targetGame.Scope, payload);
+        var command = new InitializeMatchCommand(targetGame.Scope, payload);
+        return initialization?.Confirm(payload.MatchId, command) ?? command;
     }
 
     private static AdvanceMatchTickCommand BuildTickCommand(

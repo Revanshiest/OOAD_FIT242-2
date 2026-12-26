@@ -173,10 +173,13 @@ public sealed class PregameHttpAndOwnershipTests
         var (playerOne, tokenOne) = await harness.RegisterAndAuthenticateAsync("owner_alpha", "alpha@example.com");
         var (_, tokenTwo) = await harness.RegisterAndAuthenticateAsync("owner_bravo", "bravo@example.com");
 
-        MatchId matchId = harness.MatchmakingPool
+        var waiting = harness.MatchmakingPool
             .StartSearch(new OrderStartGameCommand(playerOne, new GameRuleSetId(DefaultRuleCatalog.ClassicDuelId)))
-            .Match(_ => MatchId.New(), _ => MatchId.New());
-        _ = matchId;
+            .Match(status => status, failure => throw new InvalidOperationException(failure.Message));
+        Assert.Equal("Queued", waiting.State);
+        Assert.Null(waiting.MatchId);
+        Assert.Equal(1, harness.MatchmakingPool.TotalQueuedPlayerCount);
+        Assert.Empty(harness.MatchRegistry.GetActiveMatches());
         AuthenticatedPlayerContext playerTwo = PregameTestHarness.CreatePlayerContext("owner_bravo");
         MatchId activeMatchId = harness.MatchmakingPool
             .StartSearch(new OrderStartGameCommand(playerTwo, new GameRuleSetId(DefaultRuleCatalog.ClassicDuelId)))

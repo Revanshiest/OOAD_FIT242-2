@@ -8,7 +8,7 @@ namespace GameServer.Pregame;
 public sealed class MatchmakingPool : IMatchmakingPoolPort
 {
     private readonly IMatchLaunchRulePolicy _launchRulePolicy;
-    private readonly WorkerPoolMatchCreationPort _matchCreationPort;
+    private readonly IMatchLauncher _matchCreationPort;
     private readonly MatchRegistry _matchRegistry;
     private readonly DefaultRuleCatalog _ruleCatalog;
     private readonly MatchmakingConfiguration _configuration;
@@ -21,7 +21,7 @@ public sealed class MatchmakingPool : IMatchmakingPoolPort
 
     public MatchmakingPool(
         IMatchLaunchRulePolicy launchRulePolicy,
-        WorkerPoolMatchCreationPort matchCreationPort,
+        IMatchLauncher matchCreationPort,
         MatchRegistry matchRegistry,
         DefaultRuleCatalog ruleCatalog,
         MatchmakingConfiguration configuration,
@@ -52,6 +52,13 @@ public sealed class MatchmakingPool : IMatchmakingPoolPort
     {
         ArgumentNullException.ThrowIfNull(command);
 
+        var queued = TryEnqueue(command) ?? throw new InvalidOperationException("Player is already queued.");
+        _eventBus.Publish(queued);
+        return queued;
+    }
+
+    private ClientQueuedForMatchEvent? TryEnqueue(EnqueuePlayerInMatchmakingPoolCommand command)
+    {
         DateTimeOffset now = _timeProvider.GetUtcNow();
         lock (_queueGate)
         {
@@ -60,7 +67,7 @@ public sealed class MatchmakingPool : IMatchmakingPoolPort
                 .Any(entry => entry.Player.PlayerId == command.Player.PlayerId);
             if (alreadyQueued)
             {
-                throw new InvalidOperationException($"Player '{command.Player.PlayerId}' is already queued for matchmaking.");
+                return null;
             }
 
             ImmutableArray<MatchmakingEntry> currentEntries =
@@ -69,13 +76,11 @@ public sealed class MatchmakingPool : IMatchmakingPoolPort
             _queuesByRuleSet = _queuesByRuleSet.SetItem(command.RuleSetId, [.. currentEntries, entry]);
         }
 
-        ClientQueuedForMatchEvent queuedEvent = new(
+        return new(
             command.Player.PlayerId,
             command.Player.SessionId,
             command.RuleSetId,
             now);
-        _eventBus.Publish(queuedEvent);
-        return queuedEvent;
     }
 
     public PregameResult<MatchmakingSearchStatus> StartSearch(OrderStartGameCommand command)
@@ -97,17 +102,11 @@ public sealed class MatchmakingPool : IMatchmakingPoolPort
                 "Player is already participating in an active match.");
         }
 
-        lock (_queueGate)
+        var queued = TryEnqueue(new(command.Player, command.RuleSetId));
+        if (queued is null)
         {
-            bool isAlreadyQueued = _queuesByRuleSet.Values
-                .SelectMany(entries => entries)
-                .Any(entry => entry.Player.PlayerId == command.Player.PlayerId);
-            if (isAlreadyQueued)
-            {
-                return PregameResult<MatchmakingSearchStatus>.Fail(
-                    PregameErrorCode.PlayerAlreadyQueued,
-                    "Player is already waiting in the matchmaking queue.");
-            }
+            return PregameResult<MatchmakingSearchStatus>.Fail(
+                PregameErrorCode.PlayerAlreadyQueued, "Player is already waiting in the matchmaking queue.");
         }
 
         _eventBus.Publish(new MatchSearchStartedEvent(
@@ -116,11 +115,10 @@ public sealed class MatchmakingPool : IMatchmakingPoolPort
             command.RuleSetId,
             _timeProvider.GetUtcNow()));
 
-        _ = Enqueue(new EnqueuePlayerInMatchmakingPoolCommand(command.Player, command.RuleSetId));
-
-        Option<EnterMatchCommand> pendingLaunch = TryDequeueMatchCommand(command.RuleSetId);
+        _eventBus.Publish(queued);
+        Option<EnterMatchCommand> pendingLaunch = SelectMatch(command.RuleSetId);
         return pendingLaunch.Match(
-            launchCommand => LaunchPairedMatch(launchCommand),
+            launchCommand => LaunchMatch(launchCommand).Map(_ => GetStatus(command.Player)),
             () => PregameResult<MatchmakingSearchStatus>.Success(GetStatus(command.Player)));
     }
 
@@ -137,7 +135,6 @@ public sealed class MatchmakingPool : IMatchmakingPoolPort
                 $"Rule set '{ruleSetId}' was not found.");
         }
 
-        ClearPlayerSearch(player.PlayerId);
         return LaunchBotMatch(player, ruleSetId).Map(matchRecord =>
             new MatchmakingSearchStatus(
                 "Matched",
@@ -160,13 +157,18 @@ public sealed class MatchmakingPool : IMatchmakingPoolPort
             : PregameResult<bool>.Fail(PregameErrorCode.PlayerNotQueued, "Player is not currently queued.");
     }
 
-    public bool ClearPlayerSearch(PlayerId playerId)
+    public bool ClearPlayerSearch(PlayerId playerId) => RemovePlayers([playerId]);
+
+    internal void ClearSearches(ImmutableArray<AuthenticatedPlayerContext> players) =>
+        RemovePlayers(players.Select(player => player.PlayerId).ToImmutableHashSet());
+
+    private bool RemovePlayers(ImmutableHashSet<PlayerId> players)
     {
         lock (_queueGate)
         {
             bool existed = _queuesByRuleSet.Values
                 .SelectMany(entries => entries)
-                .Any(entry => entry.Player.PlayerId == playerId);
+                .Any(entry => players.Contains(entry.Player.PlayerId));
             if (!existed)
             {
                 return false;
@@ -175,7 +177,7 @@ public sealed class MatchmakingPool : IMatchmakingPoolPort
             _queuesByRuleSet = _queuesByRuleSet
                 .Select(pair => new KeyValuePair<GameRuleSetId, ImmutableArray<MatchmakingEntry>>(
                     pair.Key,
-                    pair.Value.Where(entry => entry.Player.PlayerId != playerId).ToImmutableArray()))
+                    pair.Value.Where(entry => !players.Contains(entry.Player.PlayerId)).ToImmutableArray()))
                 .Where(pair => pair.Value.Length > 0)
                 .ToImmutableDictionary();
             return true;
@@ -214,7 +216,7 @@ public sealed class MatchmakingPool : IMatchmakingPoolPort
             }
 
             int elapsedSeconds = Math.Max(0, (int)(now - queuedItem.Entry.EnqueuedAtUtc).TotalSeconds);
-            bool fallbackEligible = now - queuedItem.Entry.EnqueuedAtUtc >= _configuration.BotFallbackTimeout;
+            bool fallbackEligible = IsBotFallbackEnabled(queuedItem.Entry) && now - queuedItem.Entry.EnqueuedAtUtc >= _configuration.BotFallbackTimeout;
             return new MatchmakingSearchStatus(
                 "Queued",
                 queuedItem.Key,
@@ -236,23 +238,9 @@ public sealed class MatchmakingPool : IMatchmakingPoolPort
         {
             expiredEntries = _queuesByRuleSet.Values
                 .SelectMany(entries => entries)
-                .Where(entry => now - entry.EnqueuedAtUtc >= _configuration.BotFallbackTimeout && IsBotFallbackEnabled(entry.RuleSetId))
+                .Where(entry => now - entry.EnqueuedAtUtc >= _configuration.BotFallbackTimeout && IsBotFallbackEnabled(entry))
                 .ToImmutableArray();
 
-            if (expiredEntries.Length == 0)
-            {
-                return [];
-            }
-
-            ImmutableHashSet<PlayerId> expiredIds = expiredEntries
-                .Select(entry => entry.Player.PlayerId)
-                .ToImmutableHashSet();
-            _queuesByRuleSet = _queuesByRuleSet
-                .Select(pair => new KeyValuePair<GameRuleSetId, ImmutableArray<MatchmakingEntry>>(
-                    pair.Key,
-                    pair.Value.Where(entry => !expiredIds.Contains(entry.Player.PlayerId)).ToImmutableArray()))
-                .Where(pair => pair.Value.Length > 0)
-                .ToImmutableDictionary();
         }
 
         return expiredEntries
@@ -262,7 +250,7 @@ public sealed class MatchmakingPool : IMatchmakingPoolPort
             .ToImmutableArray();
     }
 
-    private Option<EnterMatchCommand> TryDequeueMatchCommand(GameRuleSetId ruleSetId)
+    private Option<EnterMatchCommand> SelectMatch(GameRuleSetId ruleSetId)
     {
         lock (_queueGate)
         {
@@ -274,49 +262,17 @@ public sealed class MatchmakingPool : IMatchmakingPoolPort
             ImmutableArray<AuthenticatedPlayerContext> players = entries
                 .Select(entry => entry.Player)
                 .ToImmutableArray();
-            Option<EnterMatchCommand> decision = _launchRulePolicy.Evaluate(ruleSetId, players);
-
-            return decision.Match(
-                command =>
-                {
-                    ImmutableHashSet<PlayerId> matchedIds = command.Players
-                        .Select(player => player.PlayerId)
-                        .ToImmutableHashSet();
-                    ImmutableArray<MatchmakingEntry> remainingEntries = entries
-                        .Where(entry => !matchedIds.Contains(entry.Player.PlayerId))
-                        .ToImmutableArray();
-                    _queuesByRuleSet = remainingEntries.Length == 0
-                        ? _queuesByRuleSet.Remove(ruleSetId)
-                        : _queuesByRuleSet.SetItem(ruleSetId, remainingEntries);
-                    return Option<EnterMatchCommand>.Some(command);
-                },
-                () => Option<EnterMatchCommand>.None);
+            return _launchRulePolicy.Evaluate(ruleSetId, players);
         }
     }
 
-    private PregameResult<MatchmakingSearchStatus> LaunchPairedMatch(EnterMatchCommand command)
-    {
-        ImmutableArray<PlayerId> playerIds = command.Players
-            .Select(player => player.PlayerId)
-            .ToImmutableArray();
-        _eventBus.Publish(new PlayersLaunchedIntoMatchEvent(
-            command.MatchId,
-            playerIds,
-            command.RuleSetId,
-            _timeProvider.GetUtcNow()));
-
-        return _matchCreationPort
-            .CreateAndLaunchMatch(command, [], _ruleCatalog.BuildEffectiveRuleSet(command.RuleSetId, []))
-            .Map(matchRecord => new MatchmakingSearchStatus(
-                "Matched",
-                matchRecord.RuleSetId,
-                matchRecord.CreatedAtUtc,
-                matchRecord.MatchId,
-                false,
-                0,
-                0,
-                false));
-    }
+    private PregameResult<MatchRecord> LaunchMatch(EnterMatchCommand command) =>
+        _matchCreationPort.CreateAndLaunchMatch(command, [], _ruleCatalog.BuildEffectiveRuleSet(command.RuleSetId))
+            .Map(match =>
+            {
+                ClearSearches(command.Players);
+                return match;
+            });
 
     private PregameResult<MatchRecord> LaunchBotMatch(AuthenticatedPlayerContext player, GameRuleSetId ruleSetId)
     {
@@ -329,21 +285,17 @@ public sealed class MatchmakingPool : IMatchmakingPoolPort
         MatchId matchId = MatchId.New();
         EnterMatchCommand command = new(matchId, [player, botContext], ruleSetId);
 
-        _eventBus.Publish(new PlayersLaunchedIntoMatchEvent(
-            matchId,
-            [player.PlayerId, botPlayerId],
-            ruleSetId,
-            _timeProvider.GetUtcNow()));
-
-        return _matchCreationPort.CreateAndLaunchMatch(
-            command,
-            [botPlayerId],
-            _ruleCatalog.BuildRuleSetForPlayer(ruleSetId, player.PlayerId));
+        return _matchCreationPort.CreateAndLaunchMatch(command, [botPlayerId],
+            _ruleCatalog.BuildRuleSetForPlayer(ruleSetId, player.PlayerId)).Map(match =>
+            {
+                ClearPlayerSearch(player.PlayerId);
+                return match;
+            });
     }
 
-    private bool IsBotFallbackEnabled(GameRuleSetId ruleSetId)
+    private bool IsBotFallbackEnabled(MatchmakingEntry entry)
     {
-        GameRuleSet ruleSet = _ruleCatalog.BuildEffectiveRuleSet(ruleSetId);
+        var ruleSet = _ruleCatalog.BuildRuleSetForPlayer(entry.RuleSetId, entry.Player.PlayerId);
         GameRuleDefinition? rule = ruleSet.Rules.FirstOrDefault(
             item => string.Equals(item.RuleId, DefaultRuleCatalog.BotFallbackRuleId, StringComparison.OrdinalIgnoreCase));
         return rule is null || !string.Equals(rule.Value, "false", StringComparison.OrdinalIgnoreCase);

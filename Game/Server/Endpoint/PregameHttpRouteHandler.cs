@@ -53,7 +53,7 @@ public sealed class PregameHttpRouteHandler : IAuthHttpRequestHandler
     private readonly PrivateLobbyService _lobbyService;
     private readonly DefaultRuleCatalog _ruleCatalog;
     private readonly MatchRegistry _matchRegistry;
-    private readonly WorkerPoolMatchCreationPort _matchCreationPort;
+    private readonly IMatchScopeReader _matchCreationPort;
     private readonly WorkerPool _workerPool;
     private readonly PrimaryRouter _primaryRouter;
     private readonly TimeProvider _timeProvider;
@@ -65,7 +65,7 @@ public sealed class PregameHttpRouteHandler : IAuthHttpRequestHandler
         PrivateLobbyService lobbyService,
         DefaultRuleCatalog ruleCatalog,
         MatchRegistry matchRegistry,
-        WorkerPoolMatchCreationPort matchCreationPort,
+        IMatchScopeReader matchCreationPort,
         WorkerPool workerPool,
         PrimaryRouter primaryRouter,
         TimeProvider timeProvider)
@@ -407,8 +407,9 @@ public sealed class PregameHttpRouteHandler : IAuthHttpRequestHandler
                         string.Empty,
                         CombatCommandNames.ServerForfeitMatch,
                         JsonSerializer.Serialize(new { playerId = playerContext.PlayerId.Value }));
-                    _ = _primaryRouter.TryDispatch(forfeitMessage);
-                    return CreateJsonResponse(HttpStatusCode.OK, new { forfeited = true, matchId = matchId.ToString() });
+                    return _primaryRouter.TryDispatch(forfeitMessage).IsEnqueued
+                        ? CreateJsonResponse(HttpStatusCode.OK, new { accepted = true, matchId = matchId.ToString() })
+                        : CreateFailureResponse(new(PregameErrorCode.NoWorkersAvailable, "Forfeit was not queued."));
                 },
                 () => CreateFailureResponse(
                     new PregameFailure(PregameErrorCode.MatchNotFound, "Match was not found.")));

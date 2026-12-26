@@ -88,7 +88,7 @@ public sealed class PregameTestHarness : IDisposable
         CombatCommandRegistrar.Register(
             CommandDeserializer,
             Configuration,
-            TickCoordinator.HandleMatchCompleted);
+            TickCoordinator.HandleMatchCompleted, MatchCreationPort.Initialization);
 
         SessionAuthenticator = new SessionTokenAuthenticator(AuthModule.SessionService);
         OwnershipRule = new GameItemOwnershipAdmissionRule(MatchCreationPort.TryGetGameScopeById, CommandDeserializer.Permissions);

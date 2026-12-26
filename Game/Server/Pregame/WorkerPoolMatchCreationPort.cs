@@ -12,10 +12,11 @@ using GameServer.Scaling;
 
 namespace GameServer.Pregame;
 
-public sealed class WorkerPoolMatchCreationPort : IMatchCreationPort
+public sealed class WorkerPoolMatchCreationPort : IMatchCreationPort, IMatchLauncher, IMatchScopeReader
 {
     private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web);
 
+    public MatchInitialization Initialization { get; } = new(TimeSpan.FromSeconds(3));
     private readonly WorkerPool _workerPool;
     private readonly PrimaryRouter _primaryRouter;
     private readonly MatchRegistry _matchRegistry;
@@ -75,6 +76,17 @@ public sealed class WorkerPoolMatchCreationPort : IMatchCreationPort
     {
         ArgumentNullException.ThrowIfNull(command);
 
+        return _matchRegistry.Reserve(command, () => Start(command, botPlayerIds, explicitRuleSet)).Map(match =>
+        {
+            _eventBus.Publish(new PlayersLaunchedIntoMatchEvent(match.MatchId,
+                match.Participants.Select(item => item.PlayerId).ToImmutableArray(), match.RuleSetId, _timeProvider.GetUtcNow()));
+            return match;
+        });
+    }
+
+    private PregameResult<MatchRecord> Start(EnterMatchCommand command, ImmutableArray<PlayerId> botPlayerIds,
+        GameRuleSet? explicitRuleSet)
+    {
         if (_workerPool.WorkerCount == 0)
         {
             return PregameResult<MatchRecord>.Fail(
@@ -129,12 +141,12 @@ public sealed class WorkerPoolMatchCreationPort : IMatchCreationPort
             CombatCommandNames.ServerInitializeMatch,
             JsonSerializer.Serialize(initializationPayload, SerializerOptions));
 
-        MessageDispatchResult dispatchResult = _primaryRouter.TryDispatch(initMessage);
-        if (!dispatchResult.IsEnqueued)
+        int? threadId = Initialization.Dispatch(command.MatchId, () => _primaryRouter.TryDispatch(initMessage));
+        if (threadId is null)
         {
             return PregameResult<MatchRecord>.Fail(
                 PregameErrorCode.NoWorkersAvailable,
-                "Worker input queue is full; match could not be initialized.");
+                "Match initialization was not confirmed.");
         }
 
         MatchRecord matchRecord = new(
@@ -143,17 +155,16 @@ public sealed class WorkerPoolMatchCreationPort : IMatchCreationPort
             ruleSet,
             participants,
             MatchStatus.Active,
-            dispatchResult.ThreadId,
+            threadId.Value,
             _timeProvider.GetUtcNow(),
             MaxTicks: parameters.MaxTicks);
-        _matchRegistry.RegisterMatch(matchRecord);
 
         return PregameResult<MatchRecord>.Success(matchRecord);
     }
 
     public IReadOnlyGameScope? TryGetMatchScope(MatchId matchId) =>
         _matchRegistry.TryGetMatch(matchId).Match(
-            match => _workerPool.TryGetGameScope(match.ThreadId, matchId.ToString()),
+            match => _workerPool.TryGetGameScope(_primaryRouter.ReshardingTable.ResolveRoute(matchId.ToString()) ?? match.ThreadId, matchId.ToString()),
             () => null);
 
     public IReadOnlyGameScope? TryGetGameScopeById(string gameId)
@@ -174,7 +185,7 @@ public sealed class WorkerPoolMatchCreationPort : IMatchCreationPort
     }
 
     public static int ComputeRoutingKey(MatchId matchId) =>
-        Math.Abs(matchId.Value.GetHashCode());
+        matchId.Value.GetHashCode() & int.MaxValue;
 
     private MatchCombatParameters BuildParameters(GameRuleSet ruleSet) =>
         new(

@@ -13,7 +13,7 @@ public sealed class PrivateLobbyService
     private const int InviteCodeLength = 6;
 
     private readonly MatchmakingPool _matchmakingPool;
-    private readonly WorkerPoolMatchCreationPort _matchCreationPort;
+    private readonly IMatchLauncher _matchCreationPort;
     private readonly DefaultRuleCatalog _ruleCatalog;
     private readonly MatchmakingConfiguration _configuration;
     private readonly AuthDomainEventBus _eventBus;
@@ -22,7 +22,7 @@ public sealed class PrivateLobbyService
 
     public PrivateLobbyService(
         MatchmakingPool matchmakingPool,
-        WorkerPoolMatchCreationPort matchCreationPort,
+        IMatchLauncher matchCreationPort,
         DefaultRuleCatalog ruleCatalog,
         MatchmakingConfiguration configuration,
         AuthDomainEventBus eventBus,
@@ -131,17 +131,8 @@ public sealed class PrivateLobbyService
                 "Private lobby was already claimed by another player.");
         }
 
-        _matchmakingPool.ClearPlayerSearch(existingLobby.HostPlayer.PlayerId);
-        _matchmakingPool.ClearPlayerSearch(guestPlayer.PlayerId);
-
         ImmutableArray<AuthenticatedPlayerContext> players = [existingLobby.HostPlayer, guestPlayer];
         EnterMatchCommand enterCommand = new(matchId, players, existingLobby.RuleSetId);
-        _eventBus.Publish(new PlayersLaunchedIntoMatchEvent(
-            matchId,
-            [existingLobby.HostPlayer.PlayerId, guestPlayer.PlayerId],
-            existingLobby.RuleSetId,
-            now));
-
         GameRuleSet effectiveRuleSet = _ruleCatalog.BuildEffectiveRuleSet(
             matchedLobby.RuleSetId,
             matchedLobby.EffectiveApprovedRules);
@@ -149,7 +140,11 @@ public sealed class PrivateLobbyService
         return _matchCreationPort
             .CreateAndLaunchMatch(enterCommand, [], effectiveRuleSet)
             .Match(
-                matchRecord => PregameResult<PrivateLobbyJoinResult>.Success(new PrivateLobbyJoinResult(matchedLobby, matchRecord)),
+                matchRecord =>
+                {
+                    _matchmakingPool.ClearSearches(players);
+                    return PregameResult<PrivateLobbyJoinResult>.Success(new PrivateLobbyJoinResult(matchedLobby, matchRecord));
+                },
                 failure =>
                 {
                     _ = _lobbiesByCode.TryUpdate(inviteCode, existingLobby, matchedLobby);

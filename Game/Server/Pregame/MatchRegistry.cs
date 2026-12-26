@@ -8,24 +8,40 @@ namespace GameServer.Pregame;
 public sealed class MatchRegistry
 {
     private readonly ConcurrentDictionary<MatchId, MatchRecord> _matchesById = new();
-    private readonly ConcurrentDictionary<PlayerId, MatchId> _activeMatchByPlayerId = new();
-    private readonly ConcurrentDictionary<PlayerId, MatchId> _latestMatchByPlayerId = new();
+    private readonly object _gate = new();
+    private ImmutableDictionary<PlayerId, MatchId> _latest = ImmutableDictionary<PlayerId, MatchId>.Empty;
+    private ImmutableHashSet<PlayerId> _pending = [];
 
-    public void RegisterMatch(MatchRecord matchRecord)
+    internal PregameResult<MatchRecord> Reserve(EnterMatchCommand request, Func<PregameResult<MatchRecord>> start)
     {
-        ArgumentNullException.ThrowIfNull(matchRecord);
+        var ids = request.Players.Select(player => player.PlayerId).ToImmutableHashSet();
+        lock (_gate)
+        {
+            if (ids.IsEmpty || ids.Count != request.Players.Length || _pending.Overlaps(ids)
+                || ids.Any(id => FindActiveMatchForPlayer(id).IsSome) || _matchesById.ContainsKey(request.MatchId))
+            {
+                return PregameResult<MatchRecord>.Fail(PregameErrorCode.PlayerAlreadyInMatch, "Players must be distinct and available.");
+            }
+            _pending = _pending.Union(ids);
+        }
 
-        _matchesById[matchRecord.MatchId] = matchRecord;
-        _ = matchRecord.Participants
-            .Where(participant => !participant.IsBot)
-            .Aggregate(
-                0,
-                (count, participant) =>
+        try
+        {
+            return start().Map(match =>
+            {
+                lock (_gate)
                 {
-                    _activeMatchByPlayerId[participant.PlayerId] = matchRecord.MatchId;
-                    _latestMatchByPlayerId[participant.PlayerId] = matchRecord.MatchId;
-                    return count + 1;
-                });
+                    _matchesById[match.MatchId] = match;
+                    _latest = _latest.SetItems(match.Participants.Where(p => !p.IsBot)
+                        .Select(p => KeyValuePair.Create(p.PlayerId, match.MatchId)));
+                    return match;
+                }
+            });
+        }
+        finally
+        {
+            lock (_gate) _pending = _pending.Except(ids);
+        }
     }
 
     public Option<MatchRecord> TryGetMatch(MatchId matchId) =>
@@ -34,18 +50,17 @@ public sealed class MatchRegistry
             : Option<MatchRecord>.None;
 
     public Option<MatchRecord> FindActiveMatchForPlayer(PlayerId playerId) =>
-        _activeMatchByPlayerId.TryGetValue(playerId, out MatchId matchId)
-            ? TryGetMatch(matchId).Match(
-                match => match.Status == MatchStatus.Active
-                    ? Option<MatchRecord>.Some(match)
-                    : Option<MatchRecord>.None,
-                () => Option<MatchRecord>.None)
-            : Option<MatchRecord>.None;
+        FindLatestMatchForPlayer(playerId).Match(
+            match => match.Status == MatchStatus.Active ? Option<MatchRecord>.Some(match) : Option<MatchRecord>.None,
+            () => Option<MatchRecord>.None);
 
-    public Option<MatchRecord> FindLatestMatchForPlayer(PlayerId playerId) =>
-        _latestMatchByPlayerId.TryGetValue(playerId, out MatchId matchId)
-            ? TryGetMatch(matchId)
-            : Option<MatchRecord>.None;
+    public Option<MatchRecord> FindLatestMatchForPlayer(PlayerId playerId)
+    {
+        lock (_gate)
+        {
+            return _latest.TryGetValue(playerId, out var id) ? TryGetMatch(id) : Option<MatchRecord>.None;
+        }
+    }
 
     public ImmutableArray<MatchRecord> GetActiveMatches() =>
         _matchesById.Values
@@ -86,18 +101,10 @@ public sealed class MatchRegistry
             CompletionReason = completionReason
         };
 
-        _ = _matchesById.TryUpdate(matchId, completedMatch, existingMatch);
-        _ = existingMatch.Participants
-            .Where(participant => !participant.IsBot)
-            .Aggregate(
-                0,
-                (count, participant) =>
-                {
-                    _activeMatchByPlayerId.TryRemove(new KeyValuePair<PlayerId, MatchId>(participant.PlayerId, matchId));
-                    return count + 1;
-                });
-
-        return Option<MatchRecord>.Some(completedMatch);
+        var final = _matchesById.AddOrUpdate(matchId, completedMatch,
+            (_, current) => current.Status == MatchStatus.Active
+                ? completedMatch with { CurrentTick = current.CurrentTick } : current);
+        return Option<MatchRecord>.Some(final);
     }
 
     public bool IsParticipant(MatchId matchId, PlayerId playerId) =>
