@@ -336,7 +336,7 @@ public class AuthEndpointAndPregameIntegrationTests
         AuthResult<AuthUnit> result = await gateway.SendVerificationCodeAsync(message, CancellationToken.None);
 
         Assert.True(result.IsFailure);
-        Assert.True(result.Failure.ErrorCode is AuthErrorCode.MailDeliveryFailed or AuthErrorCode.MailDeliveryTimedOut);
+        Assert.Contains(result.Failure.ErrorCode, new[] { AuthErrorCode.MailDeliveryFailed, AuthErrorCode.MailDeliveryTimedOut });
         Assert.DoesNotContain("123456", result.Failure.Message, StringComparison.Ordinal);
     }
 

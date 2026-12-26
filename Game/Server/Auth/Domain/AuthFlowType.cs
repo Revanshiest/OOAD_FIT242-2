@@ -1,7 +1,9 @@
 namespace GameServer.Auth.Domain;
 
-public enum AuthFlowType
+public readonly record struct AuthFlowType(string Value)
 {
-    Registration = 0,
-    Login = 1
+    public static AuthFlowType Registration => new(nameof(Registration));
+    public static AuthFlowType Login => new(nameof(Login));
+
+    public override string ToString() => Value;
 }

@@ -1,10 +1,12 @@
 namespace GameServer.Auth.Domain;
 
-public enum SessionLifecycleStatus
+public readonly record struct SessionLifecycleStatus(string Value)
 {
-    Active = 0,
-    Revoked = 1,
-    Expired = 2
+    public static SessionLifecycleStatus Active => new(nameof(Active));
+    public static SessionLifecycleStatus Revoked => new(nameof(Revoked));
+    public static SessionLifecycleStatus Expired => new(nameof(Expired));
+
+    public override string ToString() => Value;
 }
 
 public interface ISessionLifecycleState

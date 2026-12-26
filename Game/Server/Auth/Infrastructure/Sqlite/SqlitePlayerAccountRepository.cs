@@ -39,7 +39,7 @@ public sealed class SqlitePlayerAccountRepository(SqliteAuthDatabase database) :
                 _ = parameters.AddWithValue("$hash", account.PasswordHash.Hash.ToArray());
                 _ = parameters.AddWithValue("$iterations", account.PasswordHash.Iterations);
                 _ = parameters.AddWithValue("$createdAt", SqliteAuthDatabase.FormatTimestamp(account.CreatedAtUtc));
-                _ = parameters.AddWithValue("$status", (int)account.LifecycleState.Status);
+                _ = parameters.AddWithValue("$status", SqliteLifecycleStateMapper.Encode(account.LifecycleState.Status));
             });
 
             return AuthResult<PlayerAccount>.Success(account);

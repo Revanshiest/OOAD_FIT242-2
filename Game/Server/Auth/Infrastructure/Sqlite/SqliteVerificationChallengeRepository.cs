@@ -29,7 +29,7 @@ public sealed class SqliteVerificationChallengeRepository(SqliteAuthDatabase dat
             parameters =>
             {
                 parameters.AddWithValue("$id", challengeId.ToString());
-                parameters.AddWithValue("$status", (int)ChallengeLifecycleStatus.Delivering);
+                parameters.AddWithValue("$status", SqliteLifecycleStateMapper.Encode(ChallengeLifecycleStatus.Delivering));
             });
 
     public void Save(VerificationChallenge challenge)
@@ -39,7 +39,7 @@ public sealed class SqliteVerificationChallengeRepository(SqliteAuthDatabase dat
         _ = _database.ExecuteNonQuery(UpsertChallengeSql, parameters =>
         {
             _ = parameters.AddWithValue("$challengeId", challenge.ChallengeId.ToString());
-            _ = parameters.AddWithValue("$flowType", (int)challenge.FlowType);
+            _ = parameters.AddWithValue("$flowType", SqliteLifecycleStateMapper.Encode(challenge.FlowType));
             _ = parameters.AddWithValue("$playerId", challenge.PlayerId.Value);
             _ = parameters.AddWithValue("$email", challenge.Email.Value);
             _ = parameters.AddWithValue("$salt", challenge.PendingPasswordHash.Salt.ToArray());
@@ -50,7 +50,7 @@ public sealed class SqliteVerificationChallengeRepository(SqliteAuthDatabase dat
             _ = parameters.AddWithValue("$expiresAt", SqliteAuthDatabase.FormatTimestamp(challenge.ExpiresAtUtc));
             _ = parameters.AddWithValue("$failedAttempts", challenge.FailedAttempts);
             _ = parameters.AddWithValue("$maximumAttempts", challenge.MaximumAttempts);
-            _ = parameters.AddWithValue("$status", (int)challenge.LifecycleState.Status);
+            _ = parameters.AddWithValue("$status", SqliteLifecycleStateMapper.Encode(challenge.LifecycleState.Status));
         });
     }
 
@@ -81,9 +81,9 @@ public sealed class SqliteVerificationChallengeRepository(SqliteAuthDatabase dat
         {
             _ = parameters.AddWithValue("$challengeId", expectedCurrent.ChallengeId.ToString());
             _ = parameters.AddWithValue("$expectedFailedAttempts", expectedCurrent.FailedAttempts);
-            _ = parameters.AddWithValue("$expectedStatus", (int)expectedCurrent.LifecycleState.Status);
+            _ = parameters.AddWithValue("$expectedStatus", SqliteLifecycleStateMapper.Encode(expectedCurrent.LifecycleState.Status));
             _ = parameters.AddWithValue("$nextFailedAttempts", updatedChallenge.FailedAttempts);
-            _ = parameters.AddWithValue("$nextStatus", (int)updatedChallenge.LifecycleState.Status);
+            _ = parameters.AddWithValue("$nextStatus", SqliteLifecycleStateMapper.Encode(updatedChallenge.LifecycleState.Status));
         });
 
         return affectedRows == 1;
@@ -92,7 +92,7 @@ public sealed class SqliteVerificationChallengeRepository(SqliteAuthDatabase dat
     private static VerificationChallenge MapChallenge(SqliteDataReader reader) =>
         new(
             new VerificationChallengeId(Guid.Parse(reader.GetString(0))),
-            (AuthFlowType)reader.GetInt32(1),
+            SqliteLifecycleStateMapper.ToPurpose(reader.GetInt32(1)),
             PlayerId.Parse(reader.GetString(2)),
             EmailAddress.Parse(reader.GetString(3)),
             new PasswordHash(

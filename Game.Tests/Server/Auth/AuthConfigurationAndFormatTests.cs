@@ -99,9 +99,14 @@ public class AuthConfigurationAndFormatTests
         Assert.Equal(AuthErrorCode.InvalidVerificationCode, VerificationCodeFormat.NormalizeAndValidate("12345a", 6).Failure.ErrorCode);
     }
 
+    public static TheoryData<AuthFlowType, string> VerificationPurposes => new()
+    {
+        { AuthFlowType.Registration, "operation=registration" },
+        { AuthFlowType.Login, "operation=login" }
+    };
+
     [Theory]
-    [InlineData(AuthFlowType.Registration, "operation=registration")]
-    [InlineData(AuthFlowType.Login, "operation=login")]
+    [MemberData(nameof(VerificationPurposes))]
     public void VerificationEmailFormatter_FormatsStrictAcademicPlainTextMessage(
         AuthFlowType flowType,
         string expectedOperationLine)

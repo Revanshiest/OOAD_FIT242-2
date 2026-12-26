@@ -1,12 +1,14 @@
 namespace GameServer.Auth.Domain;
 
-public enum ChallengeLifecycleStatus
+public readonly record struct ChallengeLifecycleStatus(string Value)
 {
-    Pending = 0,
-    Verified = 1,
-    Exhausted = 2,
-    Expired = 3,
-    Delivering = 4
+    public static ChallengeLifecycleStatus Pending => new(nameof(Pending));
+    public static ChallengeLifecycleStatus Verified => new(nameof(Verified));
+    public static ChallengeLifecycleStatus Exhausted => new(nameof(Exhausted));
+    public static ChallengeLifecycleStatus Expired => new(nameof(Expired));
+    public static ChallengeLifecycleStatus Delivering => new(nameof(Delivering));
+
+    public override string ToString() => Value;
 }
 
 public interface IChallengeLifecycleState

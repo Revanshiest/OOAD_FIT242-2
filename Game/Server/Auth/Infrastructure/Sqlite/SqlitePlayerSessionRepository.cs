@@ -34,7 +34,7 @@ public sealed class SqlitePlayerSessionRepository(SqliteAuthDatabase database) :
             _ = parameters.AddWithValue("$tokenHash", session.TokenHash.ToArray());
             _ = parameters.AddWithValue("$issuedAt", SqliteAuthDatabase.FormatTimestamp(session.IssuedAtUtc));
             _ = parameters.AddWithValue("$expiresAt", SqliteAuthDatabase.FormatTimestamp(session.ExpiresAtUtc));
-            _ = parameters.AddWithValue("$status", (int)session.LifecycleState.Status);
+            _ = parameters.AddWithValue("$status", SqliteLifecycleStateMapper.Encode(session.LifecycleState.Status));
         });
     }
 
@@ -73,8 +73,8 @@ public sealed class SqlitePlayerSessionRepository(SqliteAuthDatabase database) :
             parameters.AddWithValue("$tokenHash", expectedCurrent.TokenHash.ToArray());
             parameters.AddWithValue("$expectedExpiry", SqliteAuthDatabase.FormatTimestamp(expectedCurrent.ExpiresAtUtc));
             parameters.AddWithValue("$nextExpiry", SqliteAuthDatabase.FormatTimestamp(updatedSession.ExpiresAtUtc));
-            _ = parameters.AddWithValue("$expectedStatus", (int)expectedCurrent.LifecycleState.Status);
-            _ = parameters.AddWithValue("$nextStatus", (int)updatedSession.LifecycleState.Status);
+            _ = parameters.AddWithValue("$expectedStatus", SqliteLifecycleStateMapper.Encode(expectedCurrent.LifecycleState.Status));
+            _ = parameters.AddWithValue("$nextStatus", SqliteLifecycleStateMapper.Encode(updatedSession.LifecycleState.Status));
         });
 
         return affectedRows == 1;
