@@ -10,7 +10,7 @@ using static GameServer.Endpoint.PregameResponses;
 
 namespace GameServer.Endpoint;
 
-internal sealed class MatchRoutes(MatchRegistry _matchRegistry, IMatchScopeReader _matchCreationPort, PrimaryRouter _primaryRouter)
+internal sealed class MatchRoutes(MatchRegistry _matchRegistry, IMatchScopeReader _scopeReader, PrimaryRouter _primaryRouter)
 {
     internal AuthHttpResponse HandleMatchSnapshot(
         AuthenticatedPlayerContext playerContext,
@@ -37,7 +37,7 @@ internal sealed class MatchRoutes(MatchRegistry _matchRegistry, IMatchScopeReade
                                 "Only match participants may read the match snapshot."));
                     }
 
-                    IReadOnlyGameScope? scope = _matchCreationPort.TryGetMatchScope(matchId);
+                    IReadOnlyGameScope? scope = _scopeReader.TryGetMatchScope(matchId);
                     MatchSnapshotDto snapshot = MatchSnapshotBuilder.Build(matchRecord, scope);
                     return CreateJsonResponse(HttpStatusCode.OK, snapshot);
                 },

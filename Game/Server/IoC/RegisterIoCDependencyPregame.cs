@@ -64,7 +64,7 @@ public sealed class RegisterIoCDependencyPregame : ICommand
         var mode = ResolveOrDefault(ModeKey, MatchMode.Duel);
         var launchPolicy = ResolveOrDefault(LaunchPolicyKey, () => mode.Selection);
         var botController = ResolveOrDefault(BotControllerKey, () => mode.Bots);
-        WorkerMatchLauncher matchCreationPort = new(
+        WorkerMatchLauncher workerLauncher = new(
             _workerPool,
             _primaryRouter,
             matchRegistry,
@@ -72,8 +72,8 @@ public sealed class RegisterIoCDependencyPregame : ICommand
             _configuration,
             _eventBus,
             _timeProvider, mode);
-        var provider = ResolveOrDefault<IMatchLauncher>(LauncherKey, () => matchCreationPort);
-        var scopes = ResolveOrDefault<IMatchScopeReader>(ScopeReaderKey, () => matchCreationPort);
+        var provider = ResolveOrDefault<IMatchLauncher>(LauncherKey, () => workerLauncher);
+        var scopes = ResolveOrDefault<IMatchScopeReader>(ScopeReaderKey, () => workerLauncher);
         ReservedMatchLauncher launcher = new(provider, matchRegistry, _eventBus, _timeProvider);
         MatchmakingPool matchmakingPool = new(
             launchPolicy,
@@ -102,7 +102,7 @@ public sealed class RegisterIoCDependencyPregame : ICommand
         CombatCommandRegistrar.Register(
             _commandDeserializer,
             _configuration,
-            tickCoordinator.HandleMatchCompleted, matchCreationPort.Initialization, mode.Combat);
+            tickCoordinator.HandleMatchCompleted, workerLauncher.Initialization, mode.Combat);
 
         PregameHttpRouteHandler httpHandler = new(
             _entryGateway,
@@ -121,7 +121,7 @@ public sealed class RegisterIoCDependencyPregame : ICommand
         RegisterScopedInstance<IRuleApprovalPort>(RuleApprovalPortKey, ruleCatalog);
         RegisterScopedInstance<IPregameRuleSelectionReadModelQuery>(RuleReadModelQueryKey, ruleCatalog);
         RegisterScopedInstance(MatchRegistryKey, matchRegistry);
-        RegisterScopedInstance(MatchCreationPortKey, matchCreationPort);
+        RegisterScopedInstance(MatchCreationPortKey, workerLauncher);
         RegisterScopedInstance(PrivateLobbyServiceKey, lobbyService);
         RegisterScopedInstance(TickCoordinatorKey, tickCoordinator);
         RegisterScopedInstance(HttpHandlerKey, httpHandler);

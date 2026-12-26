@@ -22,7 +22,7 @@ public sealed class PregameHttpRouteHandler : IHttpRequestHandler
         PrivateLobbyService lobbyService,
         DefaultRuleCatalog ruleCatalog,
         MatchRegistry matchRegistry,
-        IMatchScopeReader matchCreationPort,
+        IMatchScopeReader scopeReader,
         WorkerPool workerPool,
         PrimaryRouter primaryRouter,
         TimeProvider timeProvider)
@@ -32,7 +32,7 @@ public sealed class PregameHttpRouteHandler : IHttpRequestHandler
         MatchmakingRoutes search = new(matchmakingPool, rules.ResolveRuleSetId);
         LobbyRoutes rooms = new(lobbyService, rules.ResolveRuleSetId);
         ServerStatisticsRoute stats = new(workerPool, matchRegistry, matchmakingPool, timeProvider);
-        _matches = new(matchRegistry, matchCreationPort, primaryRouter);
+        _matches = new(matchRegistry, scopeReader, primaryRouter);
 
         _exactRouteHandlers = new Dictionary<string, Func<AuthenticatedPlayerContext, AuthHttpRequest, AuthHttpResponse>>(StringComparer.OrdinalIgnoreCase)
         {

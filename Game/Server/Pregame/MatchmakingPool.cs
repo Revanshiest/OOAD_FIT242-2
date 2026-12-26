@@ -9,7 +9,7 @@ public sealed class MatchmakingPool : IMatchmakingPoolPort
 {
     private readonly Func<AuthenticatedPlayerContext, DateTimeOffset, TrainingRoster> _training;
     private readonly IMatchLaunchRulePolicy _launchRulePolicy;
-    private readonly IMatchLauncher _matchCreationPort;
+    private readonly IMatchLauncher _launcher;
     private readonly MatchRegistry _matchRegistry;
     private readonly DefaultRuleCatalog _ruleCatalog;
     private readonly MatchmakingConfiguration _configuration;
@@ -22,7 +22,7 @@ public sealed class MatchmakingPool : IMatchmakingPoolPort
 
     public MatchmakingPool(
         IMatchLaunchRulePolicy launchRulePolicy,
-        IMatchLauncher matchCreationPort,
+        IMatchLauncher launcher,
         MatchRegistry matchRegistry,
         DefaultRuleCatalog ruleCatalog,
         MatchmakingConfiguration configuration,
@@ -31,7 +31,7 @@ public sealed class MatchmakingPool : IMatchmakingPoolPort
     {
         _training = training;
         _launchRulePolicy = launchRulePolicy ?? throw new ArgumentNullException(nameof(launchRulePolicy));
-        _matchCreationPort = matchCreationPort ?? throw new ArgumentNullException(nameof(matchCreationPort));
+        _launcher = launcher ?? throw new ArgumentNullException(nameof(launcher));
         _matchRegistry = matchRegistry ?? throw new ArgumentNullException(nameof(matchRegistry));
         _ruleCatalog = ruleCatalog ?? throw new ArgumentNullException(nameof(ruleCatalog));
         _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
@@ -272,7 +272,7 @@ public sealed class MatchmakingPool : IMatchmakingPoolPort
     }
 
     private PregameResult<MatchRecord> LaunchMatch(EnterMatchCommand command) =>
-        _matchCreationPort.CreateAndLaunchMatch(command, [], _ruleCatalog.BuildEffectiveRuleSet(command.RuleSetId))
+        _launcher.CreateAndLaunchMatch(command, [], _ruleCatalog.BuildEffectiveRuleSet(command.RuleSetId))
             .Map(match =>
             {
                 ClearSearches(command.Players);
@@ -283,7 +283,7 @@ public sealed class MatchmakingPool : IMatchmakingPoolPort
     {
         var roster = _training(player, _timeProvider.GetUtcNow());
         EnterMatchCommand command = new(MatchId.New(), roster.Players, ruleSetId);
-        return _matchCreationPort.CreateAndLaunchMatch(command, roster.Bots,
+        return _launcher.CreateAndLaunchMatch(command, roster.Bots,
             _ruleCatalog.BuildRuleSetForPlayer(ruleSetId, player.PlayerId)).Map(match =>
             {
                 ClearPlayerSearch(player.PlayerId);

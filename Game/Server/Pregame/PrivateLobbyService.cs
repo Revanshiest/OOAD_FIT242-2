@@ -13,7 +13,7 @@ public sealed class PrivateLobbyService
     private const int InviteCodeLength = 6;
 
     private readonly MatchmakingPool _matchmakingPool;
-    private readonly IMatchLauncher _matchCreationPort;
+    private readonly IMatchLauncher _launcher;
     private readonly DefaultRuleCatalog _ruleCatalog;
     private readonly MatchmakingConfiguration _configuration;
     private readonly AuthDomainEventBus _eventBus;
@@ -22,14 +22,14 @@ public sealed class PrivateLobbyService
 
     public PrivateLobbyService(
         MatchmakingPool matchmakingPool,
-        IMatchLauncher matchCreationPort,
+        IMatchLauncher launcher,
         DefaultRuleCatalog ruleCatalog,
         MatchmakingConfiguration configuration,
         AuthDomainEventBus eventBus,
         TimeProvider timeProvider)
     {
         _matchmakingPool = matchmakingPool ?? throw new ArgumentNullException(nameof(matchmakingPool));
-        _matchCreationPort = matchCreationPort ?? throw new ArgumentNullException(nameof(matchCreationPort));
+        _launcher = launcher ?? throw new ArgumentNullException(nameof(launcher));
         _ruleCatalog = ruleCatalog ?? throw new ArgumentNullException(nameof(ruleCatalog));
         _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
         _eventBus = eventBus ?? throw new ArgumentNullException(nameof(eventBus));
@@ -123,7 +123,7 @@ public sealed class PrivateLobbyService
             matchedLobby.RuleSetId,
             matchedLobby.EffectiveApprovedRules);
 
-        return _matchCreationPort
+        return _launcher
             .CreateAndLaunchMatch(enterCommand, [], effectiveRuleSet)
             .Match(
                 matchRecord =>

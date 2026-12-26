@@ -11,7 +11,7 @@ public sealed class MatchTickCoordinator : IDisposable
 {
     private readonly MatchRegistry _matchRegistry;
     private readonly MatchmakingPool _matchmakingPool;
-    private readonly IMatchScopeReader _matchCreationPort;
+    private readonly IMatchScopeReader _scopeReader;
     private readonly PrimaryRouter _primaryRouter;
     private readonly IBotController _botController;
     private readonly MatchmakingConfiguration _configuration;
@@ -24,7 +24,7 @@ public sealed class MatchTickCoordinator : IDisposable
     public MatchTickCoordinator(
         MatchRegistry matchRegistry,
         MatchmakingPool matchmakingPool,
-        IMatchScopeReader matchCreationPort,
+        IMatchScopeReader scopeReader,
         PrimaryRouter primaryRouter,
         IBotController botController,
         MatchmakingConfiguration configuration,
@@ -33,7 +33,7 @@ public sealed class MatchTickCoordinator : IDisposable
         _failures = failures ?? new CommandFailureDispatcher();
         _matchRegistry = matchRegistry ?? throw new ArgumentNullException(nameof(matchRegistry));
         _matchmakingPool = matchmakingPool ?? throw new ArgumentNullException(nameof(matchmakingPool));
-        _matchCreationPort = matchCreationPort ?? throw new ArgumentNullException(nameof(matchCreationPort));
+        _scopeReader = scopeReader ?? throw new ArgumentNullException(nameof(scopeReader));
         _primaryRouter = primaryRouter ?? throw new ArgumentNullException(nameof(primaryRouter));
         _botController = botController ?? throw new ArgumentNullException(nameof(botController));
         _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
@@ -147,7 +147,7 @@ public sealed class MatchTickCoordinator : IDisposable
 
     private void DispatchBotCommands(MatchRecord matchRecord, int routingKey)
     {
-        IReadOnlyGameScope? scope = _matchCreationPort.TryGetMatchScope(matchRecord.MatchId);
+        IReadOnlyGameScope? scope = _scopeReader.TryGetMatchScope(matchRecord.MatchId);
         if (scope is null)
         {
             return;
