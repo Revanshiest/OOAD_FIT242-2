@@ -6,9 +6,7 @@ namespace GameServer.Auth.Application;
 public sealed class LoginAccountCommandHandler(
     IPlayerAccountRepository accountRepository,
     IPasswordHasher passwordHasher,
-    IAuthDomainEventPublisher eventPublisher,
-    EnterLobbyOnAuthPolicy enterLobbyPolicy,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider) : IIdentityVerification<LoginAccountCommand>
 {
     private const char EmailMarker = '@';
 
@@ -20,14 +18,10 @@ public sealed class LoginAccountCommandHandler(
         accountRepository ?? throw new ArgumentNullException(nameof(accountRepository));
     private readonly IPasswordHasher _passwordHasher =
         passwordHasher ?? throw new ArgumentNullException(nameof(passwordHasher));
-    private readonly IAuthDomainEventPublisher _eventPublisher =
-        eventPublisher ?? throw new ArgumentNullException(nameof(eventPublisher));
-    private readonly EnterLobbyOnAuthPolicy _enterLobbyPolicy =
-        enterLobbyPolicy ?? throw new ArgumentNullException(nameof(enterLobbyPolicy));
     private readonly TimeProvider _timeProvider =
         timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
 
-    public AuthResult<AuthenticationCompletedResult> Handle(LoginAccountCommand command)
+    public AuthResult<VerifiedIdentity> Verify(LoginAccountCommand command)
     {
         ArgumentNullException.ThrowIfNull(command);
 
@@ -48,36 +42,26 @@ public sealed class LoginAccountCommandHandler(
                 _accountRepository.FindByPlayerId,
                 _ => Option<PlayerAccount>.None);
 
-    private AuthResult<AuthenticationCompletedResult> RejectWithDummyVerification(string rawPassword)
+    private AuthResult<VerifiedIdentity> RejectWithDummyVerification(string rawPassword)
     {
         _ = _passwordHasher.VerifyAgainstDummy(rawPassword);
-        return AuthResult<AuthenticationCompletedResult>.Fail(InvalidCredentialsFailure);
+        return AuthResult<VerifiedIdentity>.Fail(InvalidCredentialsFailure);
     }
 
-    private AuthResult<AuthenticationCompletedResult> VerifyPasswordAndAuthorize(
+    private AuthResult<VerifiedIdentity> VerifyPasswordAndAuthorize(
         PlayerAccount account,
         string rawPassword)
     {
         bool passwordMatches = _passwordHasher.Verify(rawPassword, account.PasswordHash);
         return passwordMatches
             ? CompleteLogin(account)
-            : AuthResult<AuthenticationCompletedResult>.Fail(InvalidCredentialsFailure);
+            : AuthResult<VerifiedIdentity>.Fail(InvalidCredentialsFailure);
     }
 
-    private AuthResult<AuthenticationCompletedResult> CompleteLogin(PlayerAccount account)
+    private AuthResult<VerifiedIdentity> CompleteLogin(PlayerAccount account)
     {
-        DateTimeOffset currentUtc = _timeProvider.GetUtcNow();
-        _eventPublisher.Publish(
-            new PlayerAuthorizedOnLoginEvent(account.PlayerId, account.Email, currentUtc));
-
-        return _enterLobbyPolicy.TakeLatestAdmission(account.PlayerId).Match(
-            admission => AuthResult<AuthenticationCompletedResult>.Success(
-                new AuthenticationCompletedResult(
-                    admission.Session,
-                    admission.LobbyEntry,
-                    AuthFlowType.Login)),
-            () => AuthResult<AuthenticationCompletedResult>.Fail(
-                AuthErrorCode.SessionNotFound,
-                "Lobby session was not issued by authentication policy."));
+        DateTimeOffset now = _timeProvider.GetUtcNow();
+        return AuthResult<VerifiedIdentity>.Success(new(account.PlayerId, AuthFlowType.Login, now,
+            events => events.Publish(new PlayerAuthorizedOnLoginEvent(account.PlayerId, account.Email, now))));
     }
 }

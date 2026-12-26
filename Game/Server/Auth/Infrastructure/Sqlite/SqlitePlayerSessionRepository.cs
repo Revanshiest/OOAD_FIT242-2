@@ -8,10 +8,9 @@ namespace GameServer.Auth.Infrastructure.Sqlite;
 
 public sealed class SqlitePlayerSessionRepository(SqliteAuthDatabase database) : IPlayerSessionRepository
 {
-    private const string UpsertSessionSql =
+    private const string InsertSessionSql =
         "INSERT INTO player_sessions (session_id, player_id, token_hash, issued_at_utc, expires_at_utc, status) "
-        + "VALUES ($sessionId, $playerId, $tokenHash, $issuedAt, $expiresAt, $status) "
-        + "ON CONFLICT(session_id) DO UPDATE SET status = excluded.status;";
+        + "VALUES ($sessionId, $playerId, $tokenHash, $issuedAt, $expiresAt, $status);";
 
     private const string SelectColumnsSql =
         "SELECT session_id, player_id, token_hash, issued_at_utc, expires_at_utc, status FROM player_sessions ";
@@ -28,7 +27,7 @@ public sealed class SqlitePlayerSessionRepository(SqliteAuthDatabase database) :
     {
         ArgumentNullException.ThrowIfNull(session);
 
-        _ = _database.ExecuteNonQuery(UpsertSessionSql, parameters =>
+        _ = _database.ExecuteNonQuery(InsertSessionSql, parameters =>
         {
             _ = parameters.AddWithValue("$sessionId", session.SessionId.ToString());
             _ = parameters.AddWithValue("$playerId", session.PlayerId.Value);

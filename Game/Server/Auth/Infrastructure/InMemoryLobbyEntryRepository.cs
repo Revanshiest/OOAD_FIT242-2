@@ -1,24 +1,28 @@
-using System.Collections.Concurrent;
 using GameServer.Auth.Domain;
 using GameServer.Auth.Ports;
+using static GameServer.Auth.Infrastructure.MemoryAuthDatabase;
 
 namespace GameServer.Auth.Infrastructure;
 
 public sealed class InMemoryLobbyEntryRepository : ILobbyEntryRepository
 {
-    private readonly ConcurrentDictionary<SessionId, LobbyEntry> _entriesBySessionId = new();
+    private readonly MemoryAuthDatabase _database;
+
+    public InMemoryLobbyEntryRepository() : this(new MemoryAuthDatabase())
+    {
+    }
+
+    internal InMemoryLobbyEntryRepository(MemoryAuthDatabase database) => _database = database;
 
     public void Save(LobbyEntry lobbyEntry)
     {
         ArgumentNullException.ThrowIfNull(lobbyEntry);
-        _entriesBySessionId[lobbyEntry.SessionId] = lobbyEntry;
+        _database.Write(data => data with { Lobby = data.Lobby.SetItem(lobbyEntry.SessionId, lobbyEntry) });
     }
 
     public Option<LobbyEntry> FindBySessionId(SessionId sessionId) =>
-        _entriesBySessionId.TryGetValue(sessionId, out LobbyEntry? lobbyEntry)
-            ? Option<LobbyEntry>.Some(lobbyEntry)
-            : Option<LobbyEntry>.None;
+        _database.Read(data => Optional(data.Lobby.GetValueOrDefault(sessionId)));
 
     public void RemoveBySessionId(SessionId sessionId) =>
-        _entriesBySessionId.TryRemove(sessionId, out _);
+        _database.Write(data => data with { Lobby = data.Lobby.Remove(sessionId) });
 }

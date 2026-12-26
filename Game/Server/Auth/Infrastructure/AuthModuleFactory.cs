@@ -1,6 +1,5 @@
 using GameServer.Auth.Application;
 using GameServer.Auth.Domain;
-using GameServer.Auth.Infrastructure.Sqlite;
 using GameServer.Auth.Ports;
 using GameServer.Auth.Pregame;
 
@@ -14,144 +13,58 @@ public sealed record AuthModule(
     IPlayerAccountRepository AccountRepository,
     IVerificationChallengeRepository ChallengeRepository,
     IPlayerSessionRepository SessionRepository,
-    ILobbyEntryRepository LobbyEntryRepository);
+    ILobbyEntryRepository LobbyEntryRepository,
+    SessionAdmission Admission);
+
+public sealed record AuthenticationDependencies(
+    ISecureSecretGenerator Secrets,
+    ISecretHasher Hasher,
+    IPasswordHasher Passwords)
+{
+    public static AuthenticationDependencies Defaults(AuthConfiguration settings) =>
+        new(new CryptographicSecretGenerator(), new Sha256ContextSecretHasher(),
+            new Pbkdf2PasswordHasher(settings.PasswordHashIterations));
+}
+
+public sealed record AuthProfile(AuthConfiguration Settings, AuthStorage Storage,
+    IVerificationCodeMailGateway Delivery, TimeProvider Clock, IAuthDomainEventPublisher Events)
+{
+    public AuthenticationDependencies Dependencies { get; init; } = AuthenticationDependencies.Defaults(Settings);
+    public IIdentityVerification<LoginAccountCommand>? Login { get; init; }
+    public IIdentityVerification<ConfirmVerificationCodeCommand>? Confirmation { get; init; }
+}
 
 public static class AuthModuleFactory
 {
-    public static AuthModule Create(
-        AuthConfiguration configuration,
-        IVerificationCodeMailGateway mailGateway,
-        TimeProvider timeProvider) =>
-        Create(configuration, mailGateway, timeProvider, new AuthDomainEventBus());
+    public static AuthModule Create(AuthConfiguration configuration, IVerificationCodeMailGateway mailGateway,
+        TimeProvider timeProvider, AuthDomainEventBus? downstreamEventBus = null) =>
+        Build(new AuthProfile(configuration, AuthStorage.InMemory(), mailGateway, timeProvider,
+            downstreamEventBus ?? new AuthDomainEventBus()));
 
-    public static AuthModule Create(
-        AuthConfiguration configuration,
-        IVerificationCodeMailGateway mailGateway,
-        TimeProvider timeProvider,
-        AuthDomainEventBus downstreamEventBus)
+    public static AuthModule CreatePersistent(AuthConfiguration configuration, IVerificationCodeMailGateway mailGateway,
+        TimeProvider timeProvider, AuthDomainEventBus? downstreamEventBus = null) =>
+        Build(new AuthProfile(configuration, AuthStorage.Persistent(configuration.StoragePath), mailGateway,
+            timeProvider, downstreamEventBus ?? new AuthDomainEventBus()));
+
+    public static AuthModule Build(AuthProfile profile)
     {
-        AuthRepositoryBundle repositories = new(
-            new InMemoryPlayerAccountRepository(),
-            new InMemoryVerificationChallengeRepository(),
-            new InMemoryPlayerSessionRepository(),
-            new InMemoryLobbyEntryRepository());
-
-        return BuildModule(
-            new AuthBuildContext(configuration, mailGateway, timeProvider, downstreamEventBus),
-            repositories);
+        ArgumentNullException.ThrowIfNull(profile);
+        var settings = profile.Settings.ValidateAuthentication();
+        var storage = profile.Storage;
+        var dependencies = profile.Dependencies;
+        var enterLobby = new EnterLobbyCommandHandler(storage.Sessions, storage.Lobby,
+            dependencies.Secrets, dependencies.Hasher, settings.SessionTimeToLive);
+        var admission = new SessionAdmission(storage.Transactions, enterLobby.Handle, profile.Events);
+        var issuer = new VerificationChallengeIssuer(storage.Challenges, profile.Delivery,
+            dependencies.Secrets, dependencies.Hasher, profile.Clock, settings.Verification);
+        var registration = new CreateAccountCommandHandler(storage.Accounts, dependencies.Passwords, issuer);
+        var login = profile.Login ?? new LoginAccountCommandHandler(storage.Accounts, dependencies.Passwords, profile.Clock);
+        var confirmation = profile.Confirmation ?? new ConfirmVerificationCodeCommandHandler(storage.Accounts,
+            storage.Challenges, dependencies.Hasher, profile.Clock, settings.Verification);
+        var sessions = new SessionManagementService(storage.Sessions, storage.Lobby,
+            dependencies.Hasher, profile.Events, profile.Clock, storage.Transactions);
+        var service = new AuthApplicationService(registration, login, admission, confirmation, sessions);
+        return new AuthModule(settings, service, sessions, new SessionValidatedPregameEntryGateway(sessions),
+            storage.Accounts, storage.Challenges, storage.Sessions, storage.Lobby, admission);
     }
-
-    public static AuthModule CreatePersistent(
-        AuthConfiguration configuration,
-        IVerificationCodeMailGateway mailGateway,
-        TimeProvider timeProvider) =>
-        CreatePersistent(configuration, mailGateway, timeProvider, new AuthDomainEventBus());
-
-    public static AuthModule CreatePersistent(
-        AuthConfiguration configuration,
-        IVerificationCodeMailGateway mailGateway,
-        TimeProvider timeProvider,
-        AuthDomainEventBus downstreamEventBus)
-    {
-        ArgumentNullException.ThrowIfNull(configuration);
-        AuthConfiguration validatedConfiguration = configuration.ValidateAuthentication();
-        SqliteAuthDatabase database = new(validatedConfiguration.StoragePath);
-        AuthRepositoryBundle repositories = new(
-            new SqlitePlayerAccountRepository(database),
-            new SqliteVerificationChallengeRepository(database),
-            new SqlitePlayerSessionRepository(database),
-            new SqliteLobbyEntryRepository(database));
-
-        return BuildModule(
-            new AuthBuildContext(validatedConfiguration, mailGateway, timeProvider, downstreamEventBus),
-            repositories);
-    }
-
-    private static AuthModule BuildModule(
-        AuthBuildContext context,
-        AuthRepositoryBundle repositories)
-    {
-        ArgumentNullException.ThrowIfNull(context.Configuration);
-        ArgumentNullException.ThrowIfNull(context.MailGateway);
-        ArgumentNullException.ThrowIfNull(context.TimeProvider);
-        ArgumentNullException.ThrowIfNull(context.DownstreamEventBus);
-
-        AuthConfiguration validatedConfiguration = context.Configuration.ValidateAuthentication();
-        CryptographicSecretGenerator secretGenerator = new();
-        Sha256ContextSecretHasher secretHasher = new();
-        Pbkdf2PasswordHasher passwordHasher = new(validatedConfiguration.PasswordHashIterations);
-
-        EnterLobbyCommandHandler enterLobbyHandler = new(
-            repositories.SessionRepository,
-            repositories.LobbyEntryRepository,
-            secretGenerator,
-            secretHasher,
-            context.DownstreamEventBus,
-            validatedConfiguration.SessionTimeToLive);
-        EnterLobbyOnAuthPolicy enterLobbyPolicy = new(enterLobbyHandler);
-
-        AuthDomainEventBus authFlowEventBus = context.DownstreamEventBus
-            .Subscribe<PlayerAuthenticatedOnRegistrationEvent>(enterLobbyPolicy)
-            .Subscribe<PlayerAuthorizedOnLoginEvent>(enterLobbyPolicy);
-
-        VerificationChallengeIssuer challengeIssuer = new(
-            repositories.ChallengeRepository,
-            context.MailGateway,
-            secretGenerator,
-            secretHasher,
-            context.TimeProvider,
-            validatedConfiguration.Verification);
-        CreateAccountCommandHandler createAccountHandler = new(
-            repositories.AccountRepository,
-            passwordHasher,
-            challengeIssuer);
-        LoginAccountCommandHandler loginAccountHandler = new(
-            repositories.AccountRepository,
-            passwordHasher,
-            authFlowEventBus,
-            enterLobbyPolicy,
-            context.TimeProvider);
-        ConfirmVerificationCodeCommandHandler confirmCodeHandler = new(
-            repositories.AccountRepository,
-            repositories.ChallengeRepository,
-            secretHasher,
-            authFlowEventBus,
-            enterLobbyPolicy,
-            context.TimeProvider,
-            validatedConfiguration.Verification);
-        SessionManagementService sessionService = new(
-            repositories.SessionRepository,
-            repositories.LobbyEntryRepository,
-            secretHasher,
-            context.DownstreamEventBus,
-            context.TimeProvider);
-        AuthApplicationService authService = new(
-            createAccountHandler,
-            loginAccountHandler,
-            confirmCodeHandler,
-            sessionService);
-        SessionValidatedPregameEntryGateway pregameEntryGateway = new(sessionService);
-
-        return new AuthModule(
-            validatedConfiguration,
-            authService,
-            sessionService,
-            pregameEntryGateway,
-            repositories.AccountRepository,
-            repositories.ChallengeRepository,
-            repositories.SessionRepository,
-            repositories.LobbyEntryRepository);
-    }
-
-    private sealed record AuthBuildContext(
-        AuthConfiguration Configuration,
-        IVerificationCodeMailGateway MailGateway,
-        TimeProvider TimeProvider,
-        AuthDomainEventBus DownstreamEventBus);
-
-    private sealed record AuthRepositoryBundle(
-        IPlayerAccountRepository AccountRepository,
-        IVerificationChallengeRepository ChallengeRepository,
-        IPlayerSessionRepository SessionRepository,
-        ILobbyEntryRepository LobbyEntryRepository);
 }

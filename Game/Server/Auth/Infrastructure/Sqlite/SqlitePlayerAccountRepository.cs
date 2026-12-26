@@ -7,7 +7,8 @@ namespace GameServer.Auth.Infrastructure.Sqlite;
 
 public sealed class SqlitePlayerAccountRepository(SqliteAuthDatabase database) : IPlayerAccountRepository
 {
-    private const int SqliteConstraintErrorCode = 19;
+    private const int PrimaryKeyConflict = 1555;
+    private const int UniqueIndexConflict = 2067;
 
     private const string InsertAccountSql =
         "INSERT INTO player_accounts (player_id, email, password_salt, password_hash, password_iterations, created_at_utc, status) "
@@ -43,9 +44,15 @@ public sealed class SqlitePlayerAccountRepository(SqliteAuthDatabase database) :
 
             return AuthResult<PlayerAccount>.Success(account);
         }
-        catch (SqliteException exception) when (exception.SqliteErrorCode == SqliteConstraintErrorCode)
+        catch (SqliteException exception) when (exception.SqliteExtendedErrorCode == PrimaryKeyConflict
+            && ExistsByPlayerId(account.PlayerId))
         {
-            return MapUniqueConstraintFailure(exception.Message);
+            return AuthResult<PlayerAccount>.Fail(AuthErrorCode.PlayerIdAlreadyExists, "Player identifier is already registered.");
+        }
+        catch (SqliteException exception) when (exception.SqliteExtendedErrorCode == UniqueIndexConflict
+            && ExistsByEmail(account.Email))
+        {
+            return AuthResult<PlayerAccount>.Fail(AuthErrorCode.EmailAlreadyExists, "Email address is already registered.");
         }
     }
 
@@ -64,15 +71,6 @@ public sealed class SqlitePlayerAccountRepository(SqliteAuthDatabase database) :
     public bool ExistsByPlayerId(PlayerId playerId) => FindByPlayerId(playerId).IsSome;
 
     public bool ExistsByEmail(EmailAddress email) => FindByEmail(email).IsSome;
-
-    private static AuthResult<PlayerAccount> MapUniqueConstraintFailure(string message) =>
-        message.Contains("email", StringComparison.OrdinalIgnoreCase)
-            ? AuthResult<PlayerAccount>.Fail(
-                AuthErrorCode.EmailAlreadyExists,
-                "Email address is already registered.")
-            : AuthResult<PlayerAccount>.Fail(
-                AuthErrorCode.PlayerIdAlreadyExists,
-                "Player identifier is already registered.");
 
     private static PlayerAccount MapAccount(SqliteDataReader reader) =>
         new(

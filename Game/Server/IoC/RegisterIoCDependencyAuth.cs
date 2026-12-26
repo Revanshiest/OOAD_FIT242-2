@@ -31,7 +31,7 @@ public sealed class RegisterIoCDependencyAuth : ICommand
             configuration,
             new MailpitSmtpVerificationCodeMailGateway(configuration),
             timeProvider,
-            AuthModuleFactory.CreatePersistent)
+            (settings, gateway, clock) => AuthModuleFactory.CreatePersistent(settings, gateway, clock))
     {
     }
 
@@ -39,7 +39,7 @@ public sealed class RegisterIoCDependencyAuth : ICommand
         AuthConfiguration configuration,
         IVerificationCodeMailGateway mailGateway,
         TimeProvider timeProvider)
-        : this(configuration, mailGateway, timeProvider, AuthModuleFactory.Create)
+        : this(configuration, mailGateway, timeProvider, (settings, gateway, clock) => AuthModuleFactory.Create(settings, gateway, clock))
     {
     }
 

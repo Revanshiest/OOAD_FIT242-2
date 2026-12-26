@@ -1,59 +1,42 @@
-using System.Collections.Concurrent;
 using GameServer.Auth.Domain;
 using GameServer.Auth.Ports;
+using static GameServer.Auth.Infrastructure.MemoryAuthDatabase;
 
 namespace GameServer.Auth.Infrastructure;
 
 public sealed class InMemoryVerificationChallengeRepository : IVerificationChallengeRepository
 {
-    private readonly ConcurrentDictionary<VerificationChallengeId, VerificationChallenge> _challengesById = new();
-    private readonly ConcurrentDictionary<PlayerId, VerificationChallengeId> _latestChallengeIdByPlayerId = new();
-    private readonly ConcurrentDictionary<EmailAddress, VerificationChallengeId> _latestChallengeIdByEmail = new();
+    private readonly MemoryAuthDatabase _database;
+
+    public InMemoryVerificationChallengeRepository() : this(new MemoryAuthDatabase())
+    {
+    }
+
+    internal InMemoryVerificationChallengeRepository(MemoryAuthDatabase database) => _database = database;
 
     public void Save(VerificationChallenge challenge)
     {
         ArgumentNullException.ThrowIfNull(challenge);
-
-        _challengesById[challenge.ChallengeId] = challenge;
-        _latestChallengeIdByPlayerId.AddOrUpdate(
-            challenge.PlayerId,
-            challenge.ChallengeId,
-            (_, existingId) => SelectNewerChallengeId(existingId, challenge));
-        _latestChallengeIdByEmail.AddOrUpdate(
-            challenge.Email,
-            challenge.ChallengeId,
-            (_, existingId) => SelectNewerChallengeId(existingId, challenge));
+        _database.Write(data => data with { Challenges = data.Challenges.SetItem(challenge.ChallengeId, challenge) });
     }
 
     public Option<VerificationChallenge> FindById(VerificationChallengeId challengeId) =>
-        _challengesById.TryGetValue(challengeId, out VerificationChallenge? challenge)
-            ? Option<VerificationChallenge>.Some(challenge)
-            : Option<VerificationChallenge>.None;
+        _database.Read(data => Optional(data.Challenges.GetValueOrDefault(challengeId)));
 
     public Option<VerificationChallenge> FindLatestByPlayerId(PlayerId playerId) =>
-        _latestChallengeIdByPlayerId.TryGetValue(playerId, out VerificationChallengeId challengeId)
-            ? FindById(challengeId)
-            : Option<VerificationChallenge>.None;
+        Latest(challenge => challenge.PlayerId == playerId);
 
     public Option<VerificationChallenge> FindLatestByEmail(EmailAddress email) =>
-        _latestChallengeIdByEmail.TryGetValue(email, out VerificationChallengeId challengeId)
-            ? FindById(challengeId)
-            : Option<VerificationChallenge>.None;
+        Latest(challenge => challenge.Email == email);
+
+    private Option<VerificationChallenge> Latest(Func<VerificationChallenge, bool> matches) =>
+        _database.Read(data => Optional(data.Challenges.Values.Where(matches).MaxBy(challenge => challenge.CreatedAtUtc)));
 
     public bool TryUpdate(VerificationChallenge expectedCurrent, VerificationChallenge updatedChallenge)
     {
         ArgumentNullException.ThrowIfNull(expectedCurrent);
         ArgumentNullException.ThrowIfNull(updatedChallenge);
-
-        return _challengesById.TryUpdate(expectedCurrent.ChallengeId, updatedChallenge, expectedCurrent);
+        return _database.TryWrite(data => data.Challenges.GetValueOrDefault(expectedCurrent.ChallengeId) == expectedCurrent,
+            data => data with { Challenges = data.Challenges.SetItem(expectedCurrent.ChallengeId, updatedChallenge) });
     }
-
-    private VerificationChallengeId SelectNewerChallengeId(
-        VerificationChallengeId existingChallengeId,
-        VerificationChallenge candidateChallenge) =>
-        FindById(existingChallengeId).Match(
-            existingChallenge => candidateChallenge.CreatedAtUtc >= existingChallenge.CreatedAtUtc
-                ? candidateChallenge.ChallengeId
-                : existingChallenge.ChallengeId,
-            () => candidateChallenge.ChallengeId);
 }

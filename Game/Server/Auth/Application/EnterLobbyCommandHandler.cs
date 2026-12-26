@@ -11,7 +11,6 @@ public sealed class EnterLobbyCommandHandler(
     ILobbyEntryRepository lobbyEntryRepository,
     ISecureSecretGenerator secretGenerator,
     ISecretHasher secretHasher,
-    IAuthDomainEventPublisher eventPublisher,
     TimeSpan sessionTimeToLive)
 {
     private readonly IPlayerSessionRepository _sessionRepository =
@@ -22,8 +21,7 @@ public sealed class EnterLobbyCommandHandler(
         secretGenerator ?? throw new ArgumentNullException(nameof(secretGenerator));
     private readonly ISecretHasher _secretHasher =
         secretHasher ?? throw new ArgumentNullException(nameof(secretHasher));
-    private readonly IAuthDomainEventPublisher _eventPublisher =
-        eventPublisher ?? throw new ArgumentNullException(nameof(eventPublisher));
+
     public LobbyAdmissionResult Handle(EnterLobbyCommand command)
     {
         ArgumentNullException.ThrowIfNull(command);
@@ -50,7 +48,6 @@ public sealed class EnterLobbyCommandHandler(
             expiresAtUtc);
         _lobbyEntryRepository.Save(lobbyEntry);
 
-        _eventPublisher.Publish(new PlayerEnteredLobbyEvent(lobbyEntry, issuedAtUtc));
 
         IssuedPlayerSession issuedSession = new(
             sessionId,
