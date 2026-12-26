@@ -3,7 +3,6 @@ using GameServer.Auth.Application;
 using GameServer.Auth.Domain;
 using GameServer.Auth.Infrastructure;
 using GameServer.Auth.Infrastructure.Sqlite;
-using GameServer.Auth.Ports;
 
 namespace Game.Tests.Server.Auth;
 

@@ -8,7 +8,6 @@ using GameServer.Auth.Infrastructure;
 using GameServer.Auth.Ports;
 using GameServer.Auth.Pregame;
 using GameServer.Endpoint;
-using GameServer.IoC;
 using GameServer.Messaging;
 using GameServer.Resharding;
 using GameServer.Routing;
