@@ -26,6 +26,7 @@ public sealed class RegisterIoCDependencyPregame : ICommand
     public const string BotControllerKey = "Server.Pregame.BotController";
     public const string HttpHandlerKey = "Server.Pregame.HttpHandler";
 
+    private readonly RuleBook _book;
     private readonly IPregameEntryGateway _entryGateway;
     private readonly WorkerPool _workerPool;
     private readonly PrimaryRouter _primaryRouter;
@@ -41,8 +42,9 @@ public sealed class RegisterIoCDependencyPregame : ICommand
         JsonServerCommandDeserializer commandDeserializer,
         MatchmakingConfiguration configuration,
         AuthDomainEventBus eventBus,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider, RuleBook? book = null)
     {
+        _book = book ?? DuelBalance.Create(configuration);
         _entryGateway = entryGateway ?? throw new ArgumentNullException(nameof(entryGateway));
         _workerPool = workerPool ?? throw new ArgumentNullException(nameof(workerPool));
         _primaryRouter = primaryRouter ?? throw new ArgumentNullException(nameof(primaryRouter));
@@ -54,7 +56,7 @@ public sealed class RegisterIoCDependencyPregame : ICommand
 
     public void Execute()
     {
-        DefaultRuleCatalog ruleCatalog = new(_eventBus, _timeProvider);
+        DefaultRuleCatalog ruleCatalog = new(_eventBus, _timeProvider, _book);
         MatchRegistry matchRegistry = new();
         PairMatchLaunchRulePolicy launchPolicy = new();
         SimpleBotController botController = new();

@@ -17,6 +17,7 @@
   </Reference>
   <Using Include="App" />
   <Using Include="App.Scopes" />
+  <EmbeddedResource Include="Server/Rules/duel.json" LogicalName="Game.Rules.duel.json" />
   <EmbeddedResource Include="Server\Auth\Infrastructure\Sqlite\SqliteAuthSchema.sql" />
   </ItemGroup>  
 

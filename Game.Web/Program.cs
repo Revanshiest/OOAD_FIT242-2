@@ -17,12 +17,18 @@ public static class Program
 {
     public static int Main(string[] arguments)
     {
+        var matchmakingConfiguration = MatchmakingConfiguration.CreateDefault();
+        RuleBook book;
         ServerOptions options;
         try
         {
             options = ServerOptions.Parse(arguments);
+            var path = Environment.GetEnvironmentVariable("GAME_RULES_FILE");
+            book = string.IsNullOrWhiteSpace(path)
+                ? DuelBalance.Create(matchmakingConfiguration)
+                : DuelBalance.Parse(matchmakingConfiguration, File.ReadAllText(path));
         }
-        catch (ArgumentException exception)
+        catch (Exception exception)
         {
             Console.Error.WriteLine($"Configuration error: {exception.Message}");
             return 1;
@@ -69,7 +75,6 @@ public static class Program
             .Select(_ => workerPool.StartWorker())
             .ToArray();
 
-        MatchmakingConfiguration matchmakingConfiguration = MatchmakingConfiguration.CreateDefault();
         new RegisterIoCDependencyPregame(
             authModule.PregameEntryGateway,
             workerPool,
@@ -77,7 +82,7 @@ public static class Program
             commandDeserializer,
             matchmakingConfiguration,
             eventBus,
-            timeProvider).Execute();
+            timeProvider, book).Execute();
 
         WorkerPoolMatchCreationPort matchCreationPort =
             Ioc.Resolve<WorkerPoolMatchCreationPort>(RegisterIoCDependencyPregame.MatchCreationPortKey);

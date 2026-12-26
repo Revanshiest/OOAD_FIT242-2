@@ -6,8 +6,16 @@ namespace GameServer.Pregame;
 
 public static class DuelBalance
 {
-    public static RuleBook Create(MatchmakingConfiguration defaults) =>
-        new("duel.v1", Settings(defaults), Presets());
+    public static RuleBook Create(MatchmakingConfiguration defaults)
+    {
+        using var stream = typeof(DuelBalance).Assembly.GetManifestResourceStream("Game.Rules.duel.json")
+            ?? throw new InvalidDataException("Missing default rule configuration.");
+        using StreamReader reader = new(stream);
+        return Parse(defaults, reader.ReadToEnd());
+    }
+
+    public static RuleBook Parse(MatchmakingConfiguration defaults, string json) =>
+        RuleJson.Load(json, Settings(defaults));
 
     private static RuleSetting[] Settings(MatchmakingConfiguration defaults) =>
     [
@@ -25,20 +33,4 @@ public static class DuelBalance
 
     private static GameRuleDefinition Initial(string id, string name, int value) =>
         new(id, name, value.ToString(CultureInfo.InvariantCulture));
-
-    private static RulePreset[] Presets() =>
-    [
-        new(ClassicDuelId, new Dictionary<string, string>()),
-        new(RapidSkirmishId, new Dictionary<string, string>
-        {
-            [ArenaWidthRuleId] = "1000", [ArenaHeightRuleId] = "680", [ShipHealthRuleId] = "60",
-            [MeteoriteCountRuleId] = "2", [MaxTicksRuleId] = "1200", [ProjectileDamageRuleId] = "25",
-            [FireCooldownRuleId] = "3", [ShipMaxSpeedRuleId] = "20"
-        }),
-        new(AsteroidGauntletId, new Dictionary<string, string>
-        {
-            [ArenaWidthRuleId] = "1400", [ArenaHeightRuleId] = "900", [ShipHealthRuleId] = "120",
-            [MeteoriteCountRuleId] = "8", [MaxTicksRuleId] = "2400", [ShipMaxSpeedRuleId] = "15"
-        })
-    ];
 }

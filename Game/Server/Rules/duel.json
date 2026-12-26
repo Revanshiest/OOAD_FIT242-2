@@ -1,0 +1,15 @@
+{
+  "version": "duel.v1",
+  "presets": {
+    "classic-duel": {},
+    "rapid-skirmish": {
+      "arena-width": 1000, "arena-height": 680, "ship-health": 60,
+      "meteorite-count": 2, "max-ticks": 1200, "projectile-damage": 25,
+      "fire-cooldown": 3, "ship-max-speed": 20
+    },
+    "asteroid-gauntlet": {
+      "arena-width": 1400, "arena-height": 900, "ship-health": 120,
+      "meteorite-count": 8, "max-ticks": 2400, "ship-max-speed": 15
+    }
+  }
+}
