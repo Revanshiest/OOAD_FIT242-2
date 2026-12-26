@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="pregame" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+              <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+              <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+              <rect x="14" y="14" width="7" height="7" rx="1.5"></rect></symbol>
+  <symbol id="arena" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle>
+              <circle cx="12" cy="12" r="3"></circle>
+              <line x1="12" y1="3" x2="12" y2="6"></line>
+              <line x1="12" y1="18" x2="12" y2="21"></line>
+              <line x1="3" y1="12" x2="6" y2="12"></line>
+              <line x1="18" y1="12" x2="21" y2="12"></line></symbol>
+  <symbol id="telemetry" viewBox="0 0 24 24"><polyline points="3 12 7 12 10 5 14 19 17 12 21 12"></polyline></symbol>
+  <symbol id="profile" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"></circle>
+              <path d="M5 20c1.5-4 12.5-4 14 0"></path></symbol>
+</svg>
