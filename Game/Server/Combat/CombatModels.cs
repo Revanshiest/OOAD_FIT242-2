@@ -40,7 +40,10 @@ public sealed record MatchInitializationPayload(
     MatchId MatchId,
     MatchCombatParameters Parameters,
     ImmutableArray<ShipSpawnSpec> Ships,
-    ImmutableArray<MeteoriteSpawnSpec> Meteorites);
+    ImmutableArray<MeteoriteSpawnSpec> Meteorites)
+{
+    public ImmutableArray<GameRuleDefinition> Rules { get; init; } = [];
+}
 
 public sealed record MatchCompletionEvent(
     MatchId MatchId,

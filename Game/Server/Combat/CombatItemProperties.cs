@@ -2,6 +2,7 @@ namespace GameServer.Combat;
 
 public static class CombatItemProperties
 {
+    internal static string RuleKey(string ruleId) => $"Rule.{ruleId}";
     public const string MatchMetaItemId = "__match_meta__";
 
     public const string ShipType = "Ship";

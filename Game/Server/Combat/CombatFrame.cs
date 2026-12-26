@@ -21,6 +21,13 @@ public sealed class CombatFrame(IScope scope, IMutableGameItem meta, int tick, i
     public ImmutableArray<string> PickupIds { get; } = ReadIds(scope, CombatItemProperties.PickupType);
     public ImmutableArray<string> Ids(string type) => ReadIds(Scope, type);
 
+    public string? ReadRule(string id)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        var key = CombatItemProperties.RuleKey(id);
+        return meta.PropertyNames.Contains(key, StringComparer.Ordinal) ? meta.GetProperty(key) as string : null;
+    }
+
     private static ImmutableArray<string> ReadIds(IScope scope, string type) =>
         scope.ItemIds.Where(id => CombatVectorMath.ReadStringProperty(
             scope.GetItem(id), GameItemProperty.DomainType, string.Empty) == type).ToImmutableArray();

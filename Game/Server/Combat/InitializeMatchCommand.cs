@@ -43,6 +43,7 @@ public sealed class InitializeMatchCommand(IScope scope, MatchInitializationPayl
         meta.SetProperty(CombatItemProperties.ProjectileLifetimeConfig, _payload.Parameters.ProjectileLifetimeTicks);
         meta.SetProperty(CombatItemProperties.FireCooldownConfig, _payload.Parameters.FireCooldownTicks);
         meta.SetProperty(CombatItemProperties.ShipMaxSpeedConfig, _payload.Parameters.ShipMaxSpeed);
+        Array.ForEach(_payload.Rules.ToArray(), rule => meta.SetProperty(CombatItemProperties.RuleKey(rule.RuleId), rule.Value));
         _scope.Register(CombatItemProperties.MatchMetaItemId, meta);
     }
 

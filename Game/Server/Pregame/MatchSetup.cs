@@ -28,7 +28,7 @@ internal sealed class MatchSetup(MatchmakingConfiguration configuration, MatchMo
                 health, parameters.ShipCollisionRadius, player.IsBot, player.TeamId);
         }).ToImmutableArray();
         var count = DefaultRuleCatalog.ReadIntRule(rules, DefaultRuleCatalog.MeteoriteCountRuleId, configuration.DefaultMeteoriteCount);
-        return new(id, parameters, ships, BuildMeteorites(count, parameters));
+        return new(id, parameters, ships, BuildMeteorites(count, parameters)) { Rules = rules.Rules };
     }
 
     private MatchCombatParameters BuildParameters(GameRuleSet ruleSet) =>

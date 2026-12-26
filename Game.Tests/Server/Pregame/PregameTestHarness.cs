@@ -17,7 +17,7 @@ namespace Game.Tests.Server.Pregame;
 
 public sealed class PregameTestHarness : IDisposable
 {
-    public PregameTestHarness(MatchmakingConfiguration? customConfiguration = null)
+    public PregameTestHarness(MatchmakingConfiguration? customConfiguration = null, MatchMode? mode = null)
     {
         TimeProvider = new FixedTimeProvider(new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero));
         MailGateway = new InMemoryVerificationCodeMailGateway();
@@ -51,7 +51,7 @@ public sealed class PregameTestHarness : IDisposable
 
         RuleCatalog = new DefaultRuleCatalog(EventBus, TimeProvider);
         MatchRegistry = new MatchRegistry();
-        var mode = MatchMode.Duel();
+        mode ??= MatchMode.Duel();
         LaunchPolicy = mode.Selection;
         BotController = mode.Bots;
         MatchCreationPort = new WorkerMatchLauncher(
