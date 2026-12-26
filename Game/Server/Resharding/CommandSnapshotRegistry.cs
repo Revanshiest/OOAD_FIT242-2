@@ -19,7 +19,7 @@ public sealed class CommandSnapshotRegistry
     private readonly Dictionary<string, Func<JsonElement, Game, IScope, ICommand>> _readers = new();
     private readonly TimeProvider _timeProvider;
 
-    public CommandSnapshotRegistry(TimeProvider? timeProvider = null)
+    public CommandSnapshotRegistry(TimeProvider? timeProvider = null, IServerCommandDeserializer? decoder = null)
     {
         _timeProvider = timeProvider ?? TimeProvider.System;
         Register<EmptyCommand>(nameof(EmptyCommand), _ => new JsonObject(), (_, _, _) => new EmptyCommand());
@@ -29,6 +29,8 @@ public sealed class CommandSnapshotRegistry
         Register<SuspendGameCommand>(ServerCommandNames.Suspend,
             command => new JsonObject { ["resumeRequested"] = command.ResumeRequested },
             (root, game, _) => RestoreSuspendCommand(root, game));
+        Register<RegisteredAction>("registered-action.v1", command => command.Capture(),
+            (root, game, _) => RegisteredAction.Restore(root, game, decoder));
         Register<AuthorizedGameItemCommand>("owned-action.v1",
             command => new JsonObject
             {

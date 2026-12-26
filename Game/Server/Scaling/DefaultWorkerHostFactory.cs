@@ -16,7 +16,7 @@ public sealed class DefaultWorkerHostFactory(IGameSnapshotService? snapshots = n
             configuration.TerminationObserver);
         var router = new SecondaryRouter(
             scheduler, configuration.CommandDeserializer, configuration.GameFactory, settings, configuration.TimeProvider);
-        var snapshotService = snapshots ?? new GameSnapshotService(new CommandSnapshotRegistry(configuration.TimeProvider));
+        var snapshotService = snapshots ?? new GameSnapshotService(new CommandSnapshotRegistry(configuration.TimeProvider, configuration.CommandDeserializer));
         var worker = new GameWorker(threadId, inputQueue, router, scheduler, snapshotService, configuration.Services);
         var workerHost = new WorkerThreadHost(threadId, worker, inputQueue, configuration.TimeProvider);
 

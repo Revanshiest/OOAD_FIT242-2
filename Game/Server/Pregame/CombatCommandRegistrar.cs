@@ -28,26 +28,31 @@ public static class CombatCommandRegistrar
 
         deserializer.RegisterPlayerAction(
             CombatCommandNames.Rotate, new OwnedItemAccess(),
-            (arguments, targetGame) => BuildRotateCommand(arguments, targetGame, configuration));
+            (arguments, targetGame) => BuildRotateCommand(arguments, targetGame, configuration),
+            ItemIdArgumentName, DeltaDegreesArgumentName, DirectionArgumentName);
         deserializer.RegisterPlayerAction(
             CombatCommandNames.Accelerate, new OwnedItemAccess(),
-            (arguments, targetGame) => BuildAccelerateCommand(arguments, targetGame, configuration));
+            (arguments, targetGame) => BuildAccelerateCommand(arguments, targetGame, configuration),
+            ItemIdArgumentName, DeltaArgumentName);
         deserializer.RegisterPlayerAction(
             CombatCommandNames.Brake, new OwnedItemAccess(),
-            (arguments, targetGame) => BuildBrakeCommand(arguments, targetGame, configuration));
+            (arguments, targetGame) => BuildBrakeCommand(arguments, targetGame, configuration),
+            ItemIdArgumentName, DeltaArgumentName);
         deserializer.RegisterPlayerAction(
             CombatCommandNames.Stop, new OwnedItemAccess(),
-            (arguments, targetGame) => new StopShipCommand(targetGame.Scope, ReadRequiredItemId(arguments)));
+            (arguments, targetGame) => new StopShipCommand(targetGame.Scope, ReadRequiredItemId(arguments)),
+            ItemIdArgumentName);
         deserializer.RegisterPlayerAction(
             CombatCommandNames.Fire, new OwnedItemAccess(),
-            (arguments, targetGame) => new FireTorpedoCommand(targetGame.Scope, ReadRequiredItemId(arguments), configuration));
-        deserializer.RegisterCommandFactory(
+            (arguments, targetGame) => new FireTorpedoCommand(targetGame.Scope, ReadRequiredItemId(arguments), configuration),
+            ItemIdArgumentName);
+        deserializer.RegisterServerAction(
             CombatCommandNames.ServerInitializeMatch,
             (arguments, targetGame) => BuildInitializeCommand(arguments, targetGame));
-        deserializer.RegisterCommandFactory(
+        deserializer.RegisterServerAction(
             CombatCommandNames.ServerAdvanceTick,
             (_, targetGame) => BuildTickCommand(targetGame, configuration, onMatchCompleted));
-        deserializer.RegisterCommandFactory(
+        deserializer.RegisterServerAction(
             CombatCommandNames.ServerForfeitMatch,
             (arguments, targetGame) => BuildForfeitCommand(arguments, targetGame, onMatchCompleted));
     }
