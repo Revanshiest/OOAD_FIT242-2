@@ -2,7 +2,7 @@ namespace Game.Commands;
 
 public class MacroCommand : ICommand
 {
-    private readonly IReadOnlyList<ICommand> _commands;
+    private readonly ICommand[] _commands;
 
     public MacroCommand(ICommand[] commands)
     {
@@ -12,9 +12,6 @@ public class MacroCommand : ICommand
 
     public virtual void Execute()
     {
-        foreach (var command in _commands)
-        {
-            command.Execute();
-        }
+        Array.ForEach(_commands, command => command.Execute());
     }
 }

@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Actor Arena / Игровой сервер и арена</title>
+    <link rel="stylesheet" href="/ui/style.css" />
+  </head>
+  <body>
+    <section id="auth-screen" class="auth-screen" aria-label="Аутентификация">
+      <div class="auth-hero">
+        <div class="brand-row">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="9"></circle>
+              <polygon points="12 5 16 14 12 12 8 14 12 5" fill="currentColor"></polygon>
+            </svg>
+          </div>
+          <span class="brand-name">Actor Arena</span>
+          <span id="auth-health-badge" class="badge">
+            <span class="status-dot"></span>
+            <span>Проверка сервера</span>
+          </span>
+        </div>
+        <div class="hero-copy">
+          <h1>Орбитальная арена на модели акторов</h1>
+          <p class="hero-subtitle">
+            Подбор соперников, приватные лобби по коду, тренировка с ботом и живая 2D-визуализация боя поверх изолированных рабочих потоков .NET 10.
+          </p>
+        </div>
+        <div class="orbit-wrap">
+          <img src="/ui/orbit.svg" alt="Схема орбитальной арены с двумя кораблями" />
+        </div>
+        <div class="hero-stats">
+          <div class="hero-stat"><span class="hero-stat-label">Транспорт</span><span class="hero-stat-value mono">HTTP JSON / ES Modules</span></div>
+          <div class="hero-stat"><span class="hero-stat-label">Безопасность</span><span class="hero-stat-value mono">PBKDF2 + Owner Lock</span></div>
+          <div class="hero-stat"><span class="hero-stat-label">Хранилище</span><span class="hero-stat-value mono">SQLite</span></div>
+        </div>
+      </div>
+      <div class="auth-panel">
+        <div class="auth-card glass-card">
+          <div>
+            <h2 id="auth-card-title">Вход в лобби</h2>
+            <p class="panel-desc" id="auth-card-subtitle">Используйте никнейм или email и пароль.</p>
+          </div>
+          <div id="auth-tabs" class="tab-bar" role="tablist">
+            <button id="tab-login" class="tab-btn is-active" type="button" role="tab" aria-selected="true">Вход</button>
+            <button id="tab-register" class="tab-btn" type="button" role="tab" aria-selected="false">Регистрация</button>
+          </div>
+          <div id="auth-alert" class="alert hidden" role="status" aria-live="polite"></div>
+          <form id="login-form" class="form-stack" novalidate>
+            <div class="field">
+              <label for="login-identifier">Никнейм или Email</label>
+              <input id="login-identifier" class="input" type="text" autocomplete="username" placeholder="pilot_one или pilot@example.com" required />
+            </div>
+            <div class="field">
+              <label for="login-password">Пароль</label>
+              <div class="input-group">
+                <input id="login-password" class="input" type="password" autocomplete="current-password" placeholder="Минимум 8 символов" required />
+                <button id="toggle-login-password" class="input-addon-btn" type="button" aria-label="Показать или скрыть пароль">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                    <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <button id="login-submit" class="btn btn--primary btn--full" type="submit">Войти</button>
+          </form>
+          <form id="register-form" class="form-stack hidden" novalidate>
+            <div class="field">
+              <label for="register-player-id">Никнейм (playerId)</label>
+              <input id="register-player-id" class="input mono" type="text" autocomplete="username" placeholder="alpha_pilot" required />
+              <span id="register-player-hint" class="field-hint">От 3 до 32 символов: латиница, цифры, _ или -</span>
+            </div>
+            <div class="field">
+              <label for="register-email">Email</label>
+              <input id="register-email" class="input" type="email" autocomplete="email" placeholder="pilot@example.com" required />
+            </div>
+            <div class="field">
+              <label for="register-password">Пароль</label>
+              <div class="input-group">
+                <input id="register-password" class="input" type="password" autocomplete="new-password" placeholder="От 8 до 128 символов" required />
+                <button id="toggle-register-password" class="input-addon-btn" type="button" aria-label="Показать или скрыть пароль">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                    <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                </button>
+              </div>
+              <span id="register-password-hint" class="field-hint">Длина 8..128 символов</span>
+            </div>
+            <div class="field">
+              <label for="register-password-confirm">Подтверждение пароля</label>
+              <input id="register-password-confirm" class="input" type="password" autocomplete="new-password" placeholder="Повторите пароль" required />
+            </div>
+            <button id="register-submit" class="btn btn--primary btn--full" type="submit">Создать аккаунт и отправить код</button>
+          </form>
+          <form id="verify-form" class="form-stack hidden" novalidate>
+            <p class="panel-desc">
+              Код подтверждения для <strong id="verify-player-label" class="mono"></strong>.
+            </p>
+            <label for="otp-code">Код из письма</label>
+            <input id="otp-code" class="input mono" inputmode="numeric" autocomplete="one-time-code" required />
+            <span>Осталось времени <strong id="otp-ttl" class="mono"></strong></span>
+            <button id="verify-submit" class="btn btn--primary btn--full" type="submit">Подтвердить почту</button>
+            <button id="verify-back" class="btn btn--full" type="button">Вернуться к входу</button>
+          </form>
+        </div>
+      </div>
+    </section>
+    <div id="app-shell" class="app-shell hidden">
+      <aside class="sidebar" aria-label="Основная навигация">
+        <div class="brand-row">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="9"></circle>
+              <polygon points="12 5 16 14 12 12 8 14 12 5" fill="currentColor"></polygon>
+            </svg>
+          </div>
+          <span class="brand-name">Actor Arena</span>
+        </div>
+        <div id="sidebar-health" class="badge">
+          <span class="status-dot"></span>
+          <span>Соединение...</span>
+        </div>
+        <nav class="nav-list">
+          <button class="nav-btn is-active" data-view="pregame" type="button">
+            <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><use href="/ui/navigation.svg#pregame"/></svg>
+            <span>Обзор и Предыгра</span>
+          </button>
+          <button class="nav-btn" data-view="arena" type="button">
+            <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><use href="/ui/navigation.svg#arena"/></svg>
+            <span>Арена</span>
+          </button>
+          <button class="nav-btn" data-view="telemetry" type="button">
+            <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><use href="/ui/navigation.svg#telemetry"/></svg>
+            <span>Сервер и телеметрия</span>
+          </button>
+          <button class="nav-btn" data-view="profile" type="button">
+            <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><use href="/ui/navigation.svg#profile"/></svg>
+            <span>Профиль и сессия</span>
+          </button>
+        </nav>
+        <div class="sidebar-footer">
+          <div class="user-card">
+            <span id="sidebar-player-id" class="user-name mono">-</span>
+            <span id="sidebar-session-exp" class="user-sub mono">Сессия активна</span>
+          </div>
+          <button id="sidebar-logout" class="btn btn--danger btn--full" type="button">Выйти</button>
+        </div>
+      </aside>
+      <main class="main-content">
+        <div id="global-banner" class="alert hidden" role="status" aria-live="polite"></div>
+        <section id="view-pregame" class="view-section">
+          <div class="view-header">
+            <div>
+              <h2>Обзор и Предыгра</h2>
+              <p class="panel-desc">Выберите режим боя, пригласите соперника по коду или утвердите правила арены.</p>
+            </div>
+            <span id="matchmaking-badge" class="badge badge--blue">Ожидание</span>
+          </div>
+          <div class="card-grid">
+            <article class="glass-card panel-card">
+              <div class="panel-head">
+                <h3>Поиск матча</h3>
+                <span class="badge badge--mint">Онлайн</span>
+              </div>
+              <p class="panel-desc">Постановка в очередь по выбранному набору правил. При отсутствии соперника доступен переход к боту.</p>
+              <div class="field">
+                <label for="preset-select">Набор правил</label>
+                <select id="preset-select" class="select"></select>
+              </div>
+              <div id="queue-info" class="alert alert--info hidden">
+                Поиск соперника: позиция <strong id="queue-position" class="mono">1</strong>, время <strong id="queue-elapsed" class="mono">0 с</strong>.
+              </div>
+              <div class="row-inline">
+                <button id="btn-find-match" class="btn btn--primary" type="button">Найти матч</button>
+                <button id="btn-cancel-match" class="btn btn--danger hidden" type="button">Отменить поиск</button>
+              </div>
+            </article>
+            <article class="glass-card panel-card">
+              <div class="panel-head">
+                <h3>Тренировка с ботом</h3>
+                <span class="badge badge--amber">Мгновенно</span>
+              </div>
+              <p class="panel-desc">Серверный бот использует тот же контур команд и проверок владельца, что и живой игрок.</p>
+              <button id="btn-start-bot" class="btn btn--amber btn--full" type="button">Запустить тренировку с ботом</button>
+              <button id="btn-open-active-match" class="btn btn--secondary btn--full hidden" type="button">Открыть активную арену</button>
+            </article>
+            <article class="glass-card panel-card">
+              <div class="panel-head">
+                <h3>Приватное лобби по коду</h3>
+                <span class="badge badge--blue">LAN / Web</span>
+              </div>
+              <p class="panel-desc">Создайте комнату и передайте 6-символьный код другим участникам.</p>
+              <div class="row-inline">
+                <button id="btn-create-lobby" class="btn btn--secondary" type="button">Создать лобби</button>
+                <button id="btn-close-lobby" class="btn btn--danger hidden" type="button">Закрыть</button>
+              </div>
+              <div id="created-lobby-box" class="invite-code-box hidden">
+                <span id="created-lobby-code" class="invite-code-value">------</span>
+                <button id="btn-copy-code" class="btn btn--sm" type="button">Копировать</button>
+              </div>
+              <div class="row-inline">
+                <input id="join-lobby-input" class="input mono" type="text" maxlength="6" placeholder="Код комнаты" aria-label="Код приватного лобби" />
+                <button id="btn-join-lobby" class="btn btn--primary" type="button">Войти</button>
+              </div>
+            </article>
+          </div>
+          <article class="glass-card panel-card" style="margin-top: 18px;">
+            <div class="panel-head">
+              <div>
+                <h3>Игровые правила</h3>
+                <p id="rules-scope-hint" class="panel-desc">Создайте приватное лобби, чтобы настраивать правила только для вашей комнаты. Вне лобби изменения применяются только к вашей тренировке с ботом.</p>
+              </div>
+              <button id="btn-select-rules" class="btn btn--sm btn--secondary" type="button">Обновить правила</button>
+            </div>
+            <div id="rules-read-model-meta" class="panel-desc mono"></div>
+            <details class="rules-import">
+              <summary>Задать правила в JSON</summary>
+              <p class="panel-desc" id="rules-instructions">Укажите измененные значения, например {"projectile-damage": 40}. Запись заменяет весь выбор. Пустой объект {} возвращает значения набора.</p>
+              <label for="rules-json">Изменения текущего набора</label>
+              <textarea class="input mono" id="rules-json" rows="5" spellcheck="false" aria-describedby="rules-instructions"></textarea>
+              <button id="rules-apply-json" class="btn btn--sm btn--secondary" type="button" disabled>Применить JSON</button>
+            </details>
+            <p id="rules-status" role="status" aria-live="polite"></p>
+            <div id="rules-list" class="rule-list"></div>
+          </article>
+        </section>
+        <section id="view-arena" class="view-section hidden">
+          <div class="arena-layout">
+            <div class="glass-card arena-toolbar">
+              <div class="toolbar-group">
+                <span class="badge badge--mint">Арена</span>
+                <span id="arena-match-id" class="mono panel-desc">Нет матча</span>
+              </div>
+              <div class="toolbar-group">
+                <button id="arena-fit" class="btn btn--sm" type="button">Fit</button>
+                <button id="arena-zoom-in" class="btn btn--sm" type="button">+</button>
+                <button id="arena-zoom-out" class="btn btn--sm" type="button">-</button>
+                <button id="arena-forfeit" class="btn btn--sm btn--danger hidden" type="button">Сдаться</button>
+                <button id="arena-back-lobby" class="btn btn--sm btn--secondary" type="button">В лобби</button>
+              </div>
+            </div>
+            <div class="canvas-stage">
+              <canvas id="arena-canvas" aria-label="2D арена боя"></canvas>
+              <div class="arena-hud">
+                <div class="hud-pill mono">
+                  <span>TICK <strong id="hud-tick">0</strong></span>
+                  <span id="hud-status">IDLE</span>
+                </div>
+                <div class="hud-pill mono">
+                  <span style="color: var(--accent-mint);">HP <strong id="hud-my-hp">-</strong></span>
+                  <span>SPD <strong id="hud-my-speed">-</strong></span>
+                  <span>ANG <strong id="hud-my-angle">-</strong></span>
+                  <span>CD <strong id="hud-my-cd">-</strong></span>
+                  <span>SCR <strong id="hud-my-score">-</strong></span>
+                </div>
+              </div>
+              <div id="arena-result-overlay" class="arena-overlay hidden">
+                <div class="glass-card overlay-card">
+                  <h2 id="result-title">Матч завершен</h2>
+                  <p id="result-summary" class="panel-desc"></p>
+                  <p id="result-meta" class="mono panel-desc"></p>
+                  <button id="result-return-btn" class="btn btn--primary btn--full" type="button">Вернуться в лобби</button>
+                </div>
+              </div>
+            </div>
+            <div class="glass-card controls-bar">
+              <div class="control-buttons">
+                <button id="ctrl-left" class="btn btn--sm" type="button">Поворот - (A)</button>
+                <button id="ctrl-right" class="btn btn--sm" type="button">Поворот + (D)</button>
+                <button id="ctrl-accel" class="btn btn--sm btn--secondary" type="button">Тяга + (W)</button>
+                <button id="ctrl-brake" class="btn btn--sm" type="button">Тормоз (S)</button>
+                <button id="ctrl-stop" class="btn btn--sm" type="button">Стоп (X)</button>
+                <button id="ctrl-fire" class="btn btn--sm btn--amber" type="button">Выстрел (Space)</button>
+              </div>
+              <span class="panel-desc mono">Масштаб колесом мыши. Перемещение перетаскиванием. Сброс двойным щелчком.</span>
+            </div>
+          </div>
+        </section>
+        <section id="view-telemetry" class="view-section hidden">
+          <div class="view-header">
+            <div>
+              <h2>Сервер и телеметрия</h2>
+              <p class="panel-desc">Живой снимок пула рабочих потоков <span class="mono">WorkerPool.CollectStatistics()</span>.</p>
+            </div>
+            <button id="btn-refresh-stats" class="btn btn--sm btn--secondary" type="button">Обновить</button>
+          </div>
+          <div id="stats-summary" class="kv-grid"></div>
+          <div id="worker-cards" class="card-grid" style="margin-top: 16px;"></div>
+          <article class="glass-card panel-card" style="margin-top: 16px;">
+            <h3>Конвейер обработки команд</h3>
+            <div class="pipeline-flow">
+              <span class="pipeline-node">Endpoint</span>
+              <span class="pipeline-arrow">-></span>
+              <span class="pipeline-node">PrimaryRouter</span>
+              <span class="pipeline-arrow">-></span>
+              <span class="pipeline-node">BoundedQueue</span>
+              <span class="pipeline-arrow">-></span>
+              <span class="pipeline-node">Worker</span>
+              <span class="pipeline-arrow">-></span>
+              <span class="pipeline-node">Scheduler</span>
+              <span class="pipeline-arrow">-></span>
+              <span class="pipeline-node">Game/Scope</span>
+            </div>
+          </article>
+          <article class="glass-card panel-card" style="margin-top: 16px;">
+            <h3>Журнал событий интерфейса</h3>
+            <div id="event-log" class="log-list"></div>
+          </article>
+        </section>
+        <section id="view-profile" class="view-section hidden">
+          <div class="view-header">
+            <div>
+              <h2>Профиль и сессия</h2>
+              <p class="panel-desc">Данные активной сессии из <span class="mono">GET /lobby/status</span>.</p>
+            </div>
+            <div class="toolbar-group">
+              <button id="btn-refresh-profile" class="btn btn--sm btn--secondary" type="button">Обновить</button>
+              <button id="profile-logout" class="btn btn--sm btn--danger" type="button">Завершить сессию</button>
+            </div>
+          </div>
+          <div id="profile-kv" class="kv-grid"></div>
+        </section>
+      </main>
+      <nav class="mobile-nav" aria-label="Мобильная навигация">
+        <button class="nav-btn is-active" data-view="pregame" type="button">Предыгра</button>
+        <button class="nav-btn" data-view="arena" type="button">Арена</button>
+        <button class="nav-btn" data-view="telemetry" type="button">Сервер</button>
+        <button class="nav-btn" data-view="profile" type="button">Профиль</button>
+      </nav>
+    </div>
+    <script type="module" src="/ui/app.js"></script>
+  </body>
+</html>

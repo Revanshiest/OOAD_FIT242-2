@@ -35,27 +35,60 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
         }.ToFrozenDictionary();
 
     public HttpListenerEndpointAdapter(IEndpoint endpoint, int port)
-        : this(endpoint, port, new NullHttpRequestHandler())
+        : this(endpoint, port, new NullHttpRequestHandler(), "127.0.0.1")
     {
     }
 
     public HttpListenerEndpointAdapter(IEndpoint endpoint, int port, IHttpRequestHandler routeHandler)
+        : this(endpoint, port, routeHandler, "127.0.0.1")
+    {
+    }
+
+    public HttpListenerEndpointAdapter(
+        IEndpoint endpoint,
+        int port,
+        IHttpRequestHandler routeHandler,
+        string bindAddress)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
         ArgumentNullException.ThrowIfNull(routeHandler);
         ArgumentOutOfRangeException.ThrowIfLessThan(port, 1, nameof(port));
         ArgumentOutOfRangeException.ThrowIfGreaterThan(port, MaximumPortNumber, nameof(port));
+        string normalizedHost = ValidateBindAddress(bindAddress);
 
         _endpoint = endpoint;
         _routeHandler = routeHandler;
         Port = port;
-        _listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+        BindAddress = normalizedHost;
+        string prefixHost = normalizedHost == IPAddress.Any.ToString() ? "*" : normalizedHost;
+        _listener.Prefixes.Add($"http://{prefixHost}:{port}/");
 
         _methodHandlers = new(StringComparer.OrdinalIgnoreCase)
         {
             ["GET"] = RespondToGetRequest,
             ["POST"] = SubmitCommandFromBody
         };
+    }
+
+    public string BindAddress { get; }
+
+    private static string ValidateBindAddress(string bindAddress)
+    {
+        string trimmed = (bindAddress ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(trimmed) || string.Equals(trimmed, "127.0.0.1", StringComparison.Ordinal))
+        {
+            return "127.0.0.1";
+        }
+
+        if (string.Equals(trimmed, "localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            return "localhost";
+        }
+
+        return IPAddress.TryParse(trimmed, out IPAddress? address)
+            && address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork
+            ? address.ToString()
+            : throw new ArgumentException("Bind address must be a valid IPv4 address or localhost.", nameof(bindAddress));
     }
 
     public int Port { get; }
@@ -163,12 +196,13 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
             context.Request.HttpMethod,
             path,
             context.Request.Headers[AuthHttpRouteHandler.AuthorizationHeaderKey],
-            requestBody);
+            requestBody,
+            context.Request.Url?.Query);
         AuthHttpResponse response = _routeHandler
             .HandleAsync(request, CancellationToken.None)
             .GetAwaiter()
             .GetResult();
-        WriteJsonResponse(context, response.StatusCode, response.JsonBody);
+        WriteResponse(context, response.StatusCode, response.JsonBody, response.ContentType, response.Headers);
     }
 
     private static void RejectUnsupportedHttpMethod(HttpListenerContext context)
@@ -255,13 +289,26 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
         WriteJsonResponse(context, status, JsonSerializer.Serialize(response, responseSerializerOptions));
     }
 
-    private static void WriteJsonResponse(HttpListenerContext context, HttpStatusCode statusCode, string jsonResponse)
+    private static void WriteJsonResponse(HttpListenerContext context, HttpStatusCode statusCode, string jsonResponse) =>
+        WriteResponse(context, statusCode, jsonResponse, "application/json", null);
+
+    private static void WriteResponse(
+        HttpListenerContext context,
+        HttpStatusCode statusCode,
+        string responseBody,
+        string contentType,
+        IReadOnlyDictionary<string, string>? headers)
     {
         try
         {
-            var responseBytes = Encoding.UTF8.GetBytes(jsonResponse);
+            var responseBytes = Encoding.UTF8.GetBytes(responseBody);
             context.Response.StatusCode = (int)statusCode;
-            context.Response.ContentType = "application/json";
+            context.Response.ContentType = contentType;
+            context.Response.Headers["Cache-Control"] = "no-store";
+            if (headers is not null)
+            {
+                Array.ForEach(headers.ToArray(), header => context.Response.Headers[header.Key] = header.Value);
+            }
             context.Response.ContentLength64 = responseBytes.Length;
             context.Response.OutputStream.Write(responseBytes, 0, responseBytes.Length);
             context.Response.OutputStream.Flush();

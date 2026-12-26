@@ -48,6 +48,34 @@ public sealed class JsonServerCommandDeserializer : IServerCommandDeserializer
         _commandFactories = new(customFactories?.UnionBy(defaults, pair => pair.Key) ?? defaults);
     }
 
+    public void RegisterPlayerAction(string name, ICommandAccess access, Func<JsonElement, Game, ICommand> factory,
+        params string[] fields)
+    {
+        ArgumentNullException.ThrowIfNull(access);
+        ArgumentNullException.ThrowIfNull(factory);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        Permissions.Register(name, access);
+        var allowed = fields.ToHashSet(StringComparer.Ordinal);
+        RegisterCommandFactory(name, (arguments, game) =>
+        {
+            var values = arguments.EnumerateObject().Where(field => allowed.Contains(field.Name))
+                .ToDictionary(field => field.Name, field => field.Value, StringComparer.Ordinal);
+            var input = JsonSerializer.SerializeToElement(values);
+            return new RegisteredAction(name, input, factory(input, game));
+        });
+    }
+
+    public void RegisterServerAction(string name, Func<JsonElement, Game, ICommand> factory)
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        if (!ServerCommandNames.HasReservedPrefix(name))
+        {
+            throw new ArgumentException("Reserved command prefix required.", nameof(name));
+        }
+
+        RegisterCommandFactory(name, (arguments, game) => new RegisteredAction(name, arguments, factory(arguments, game)));
+    }
+
     public void RegisterCommandFactory(string commandName, Func<JsonElement, Game, ICommand> factory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(commandName);

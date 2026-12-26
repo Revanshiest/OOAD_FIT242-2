@@ -1,0 +1,13 @@
+**
+!Common/
+!Common/*.dll
+!Game/
+!Game/**
+!Game.Web/
+!Game.Web/**
+**/bin/
+**/obj/
+**/data/
+**/*.db*
+**/.env*
+Game.Web/tests/

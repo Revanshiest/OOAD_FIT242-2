@@ -6,9 +6,14 @@ public sealed record AuthHttpRequest(
     string HttpMethod,
     string Path,
     string? AuthorizationHeader,
-    string RequestBody);
+    string RequestBody,
+    string? QueryString = null);
 
-public sealed record AuthHttpResponse(HttpStatusCode StatusCode, string JsonBody);
+public sealed record AuthHttpResponse(
+    HttpStatusCode StatusCode,
+    string JsonBody,
+    string ContentType = "application/json",
+    IReadOnlyDictionary<string, string>? Headers = null);
 
 public interface IHttpRequestHandler
 {
