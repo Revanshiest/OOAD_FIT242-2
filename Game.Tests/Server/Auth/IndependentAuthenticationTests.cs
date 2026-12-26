@@ -17,7 +17,8 @@ public sealed class IndependentAuthenticationTests
         proof.Setup(strategy => strategy.Verify(input)).Returns(AuthResult<VerifiedIdentity>.Success(identity));
         var transport = new Mock<IVerificationCodeMailGateway>(MockBehavior.Strict);
         var profile = new AuthProfile(new AuthConfiguration(), AuthStorage.InMemory(), transport.Object,
-            TimeProvider.System, new AuthDomainEventBus()) { Login = proof.Object };
+            TimeProvider.System, new AuthDomainEventBus())
+        { Login = proof.Object };
         var service = AuthModuleFactory.Build(profile).AuthService;
 
         var first = service.LoginAccount(input).Value;

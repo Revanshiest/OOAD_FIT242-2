@@ -15,7 +15,8 @@ public sealed class QueuedOwnershipTests
     private readonly GameActor _source = new("battle", GamePriority.Normal, new Scope());
 
     private static InboundMessage Create => new(0, "battle", "private-token", ServerCommandNames.CreateItem,
-        """{"itemId":"ship","type":"Ship","position":[0,0],"speed":[2,1]}""") { AuthenticatedPlayerId = "alice" };
+        """{"itemId":"ship","type":"Ship","position":[0,0],"speed":[2,1]}""")
+    { AuthenticatedPlayerId = "alice" };
 
     private static InboundMessage Move => Create with
     {
