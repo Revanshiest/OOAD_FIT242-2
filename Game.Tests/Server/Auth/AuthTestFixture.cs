@@ -1,8 +1,6 @@
-using System.Text;
 using GameServer.Auth.Application;
 using GameServer.Auth.Domain;
 using GameServer.Auth.Infrastructure;
-using GameServer.Auth.Ports;
 
 namespace Game.Tests.Server.Auth;
 

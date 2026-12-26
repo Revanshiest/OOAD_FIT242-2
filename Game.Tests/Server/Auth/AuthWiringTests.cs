@@ -6,7 +6,6 @@ using GameServer.Auth.Pregame;
 using GameServer.Endpoint;
 using GameServer.IoC;
 using GameServer.Messaging;
-using Game.Tests.Server.Messaging;
 
 namespace Game.Tests.Server.Auth;
 

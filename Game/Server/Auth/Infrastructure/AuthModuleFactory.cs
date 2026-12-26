@@ -1,5 +1,4 @@
 using GameServer.Auth.Application;
-using GameServer.Auth.Domain;
 using GameServer.Auth.Ports;
 using GameServer.Auth.Pregame;
 
