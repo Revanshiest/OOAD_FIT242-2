@@ -11,6 +11,7 @@ public sealed class MatchRegistry
     private readonly object _gate = new();
     private ImmutableDictionary<PlayerId, MatchId> _latest = ImmutableDictionary<PlayerId, MatchId>.Empty;
     private ImmutableHashSet<PlayerId> _pending = [];
+    private readonly HashSet<MatchId> _pendingIds = [];
 
     internal PregameResult<MatchRecord> Reserve(EnterMatchCommand request, Func<PregameResult<MatchRecord>> start)
     {
@@ -18,7 +19,8 @@ public sealed class MatchRegistry
         lock (_gate)
         {
             if (ids.IsEmpty || ids.Count != request.Players.Length || _pending.Overlaps(ids)
-                || ids.Any(id => FindActiveMatchForPlayer(id).IsSome) || _matchesById.ContainsKey(request.MatchId))
+                || ids.Any(id => FindActiveMatchForPlayer(id).IsSome) || _matchesById.ContainsKey(request.MatchId)
+                || !_pendingIds.Add(request.MatchId))
             {
                 return PregameResult<MatchRecord>.Fail(PregameErrorCode.PlayerAlreadyInMatch, "Players must be distinct and available.");
             }
@@ -40,7 +42,11 @@ public sealed class MatchRegistry
         }
         finally
         {
-            lock (_gate) _pending = _pending.Except(ids);
+            lock (_gate)
+            {
+                _pending = _pending.Except(ids);
+                _pendingIds.Remove(request.MatchId);
+            }
         }
     }
 
