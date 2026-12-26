@@ -15,6 +15,7 @@ internal static class SqliteLifecycleStateMapper
     private static readonly FrozenDictionary<ChallengeLifecycleStatus, Func<IChallengeLifecycleState>> ChallengeStateFactories =
         new Dictionary<ChallengeLifecycleStatus, Func<IChallengeLifecycleState>>
         {
+            [ChallengeLifecycleStatus.Delivering] = () => new DeliveringChallengeState(),
             [ChallengeLifecycleStatus.Pending] = () => new PendingChallengeState(),
             [ChallengeLifecycleStatus.Verified] = () => new VerifiedChallengeState(),
             [ChallengeLifecycleStatus.Exhausted] = () => new ExhaustedChallengeState(),

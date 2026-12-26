@@ -14,6 +14,10 @@ public sealed class InMemoryVerificationChallengeRepository : IVerificationChall
 
     internal InMemoryVerificationChallengeRepository(MemoryAuthDatabase database) => _database = database;
 
+    public void RemoveReservation(VerificationChallengeId challengeId) =>
+        _database.TryWrite(data => data.Challenges.GetValueOrDefault(challengeId)?.LifecycleState.Status == ChallengeLifecycleStatus.Delivering,
+            data => data with { Challenges = data.Challenges.Remove(challengeId) });
+
     public void Save(VerificationChallenge challenge)
     {
         ArgumentNullException.ThrowIfNull(challenge);

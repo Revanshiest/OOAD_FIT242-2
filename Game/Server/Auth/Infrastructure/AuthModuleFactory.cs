@@ -56,7 +56,7 @@ public static class AuthModuleFactory
             dependencies.Secrets, dependencies.Hasher, settings.SessionTimeToLive);
         var admission = new SessionAdmission(storage.Transactions, enterLobby.Handle, profile.Events);
         var issuer = new VerificationChallengeIssuer(storage.Challenges, profile.Delivery,
-            dependencies.Secrets, dependencies.Hasher, profile.Clock, settings.Verification);
+            dependencies.Secrets, dependencies.Hasher, profile.Clock, settings.Verification, storage.Transactions);
         var registration = new CreateAccountCommandHandler(storage.Accounts, dependencies.Passwords, issuer);
         var login = profile.Login ?? new LoginAccountCommandHandler(storage.Accounts, dependencies.Passwords, profile.Clock);
         var confirmation = profile.Confirmation ?? new ConfirmVerificationCodeCommandHandler(storage.Accounts,

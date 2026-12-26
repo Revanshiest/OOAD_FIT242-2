@@ -24,6 +24,14 @@ public sealed class SqliteVerificationChallengeRepository(SqliteAuthDatabase dat
     private readonly SqliteAuthDatabase _database =
         database ?? throw new ArgumentNullException(nameof(database));
 
+    public void RemoveReservation(VerificationChallengeId challengeId) =>
+        _database.ExecuteNonQuery("DELETE FROM verification_challenges WHERE challenge_id = $id AND status = $status;",
+            parameters =>
+            {
+                parameters.AddWithValue("$id", challengeId.ToString());
+                parameters.AddWithValue("$status", (int)ChallengeLifecycleStatus.Delivering);
+            });
+
     public void Save(VerificationChallenge challenge)
     {
         ArgumentNullException.ThrowIfNull(challenge);

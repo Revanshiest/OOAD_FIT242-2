@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using GameServer.Auth.Domain;
 using GameServer.Auth.Ports;
 
@@ -16,7 +15,8 @@ public sealed class VerificationChallengeIssuer(
     ISecureSecretGenerator secretGenerator,
     ISecretHasher secretHasher,
     TimeProvider timeProvider,
-    VerificationSettings configuration)
+    VerificationSettings configuration,
+    IAuthTransaction transactions)
 {
     private readonly IVerificationChallengeRepository _challengeRepository =
         challengeRepository ?? throw new ArgumentNullException(nameof(challengeRepository));
@@ -38,9 +38,10 @@ public sealed class VerificationChallengeIssuer(
         ArgumentNullException.ThrowIfNull(request);
 
         DateTimeOffset currentUtc = _timeProvider.GetUtcNow();
-        AuthResult<AuthUnit> cooldownCheck = EnsureCooldownElapsed(request, currentUtc);
-
-        return cooldownCheck.BindAsync(_ => SendAndPersistChallengeAsync(request, currentUtc, cancellationToken));
+        cancellationToken.ThrowIfCancellationRequested();
+        var reservation = transactions.Execute(() =>
+            EnsureCooldownElapsed(request, currentUtc).Map(_ => Reserve(request, currentUtc)));
+        return reservation.BindAsync(pending => DeliverAsync(pending, cancellationToken));
     }
 
     private AuthResult<AuthUnit> EnsureCooldownElapsed(IssueChallengeRequest request, DateTimeOffset currentUtc)
@@ -60,51 +61,36 @@ public sealed class VerificationChallengeIssuer(
                 "Verification code resend cooldown is still active.");
     }
 
-    private async Task<AuthResult<VerificationChallengeIssuedResult>> SendAndPersistChallengeAsync(
-        IssueChallengeRequest request,
-        DateTimeOffset currentUtc,
-        CancellationToken cancellationToken)
+    private sealed record Reservation(VerificationChallenge Challenge, VerificationCodeEmailMessage Message);
+
+    private Reservation Reserve(IssueChallengeRequest request, DateTimeOffset currentUtc)
     {
-        VerificationChallengeId challengeId = VerificationChallengeId.New();
-        DateTimeOffset expiresAtUtc = currentUtc + _configuration.TimeToLive;
-        string plainCode = _secretGenerator.GenerateNumericCode(_configuration.CodeLength);
-        VerificationCodeEmailMessage emailMessage = new(
-            request.Email,
-            request.PlayerId,
-            plainCode,
-            request.FlowType,
-            expiresAtUtc);
-
-        AuthResult<AuthUnit> deliveryResult = await _mailGateway
-            .SendVerificationCodeAsync(emailMessage, cancellationToken)
-            .ConfigureAwait(false);
-
-        return deliveryResult.Map(_ => PersistChallenge(request, challengeId, plainCode, currentUtc, expiresAtUtc));
+        var challengeId = VerificationChallengeId.New();
+        var expiresAt = currentUtc + _configuration.TimeToLive;
+        string code = _secretGenerator.GenerateNumericCode(_configuration.CodeLength);
+        var hash = _secretHasher.HashVerificationCode(new(challengeId, request.PlayerId, code));
+        VerificationChallenge challenge = new(challengeId, request.FlowType, request.PlayerId, request.Email,
+            request.PendingPasswordHash, hash, currentUtc, expiresAt, 0, _configuration.MaximumAttempts,
+            new DeliveringChallengeState());
+        _challengeRepository.Save(challenge);
+        return new(challenge, new(request.Email, request.PlayerId, code, request.FlowType, expiresAt));
     }
 
-    private VerificationChallengeIssuedResult PersistChallenge(
-        IssueChallengeRequest request,
-        VerificationChallengeId challengeId,
-        string plainCode,
-        DateTimeOffset createdAtUtc,
-        DateTimeOffset expiresAtUtc)
+    private async Task<AuthResult<VerificationChallengeIssuedResult>> DeliverAsync(
+        Reservation pending, CancellationToken cancellationToken)
     {
-        VerificationCodeHashContext hashContext = new(challengeId, request.PlayerId, plainCode);
-        ImmutableArray<byte> codeHash = _secretHasher.HashVerificationCode(hashContext);
-        VerificationChallenge challenge = new(
-            challengeId,
-            request.FlowType,
-            request.PlayerId,
-            request.Email,
-            request.PendingPasswordHash,
-            codeHash,
-            createdAtUtc,
-            expiresAtUtc,
-            failedAttempts: 0,
-            _configuration.MaximumAttempts,
-            new PendingChallengeState());
+        var challenge = pending.Challenge;
+        var delivery = await _mailGateway.SendVerificationCodeAsync(pending.Message, cancellationToken).ConfigureAwait(false);
+        if (delivery.IsFailure)
+        {
+            _challengeRepository.RemoveReservation(challenge.ChallengeId);
+            return AuthResult<VerificationChallengeIssuedResult>.Fail(delivery.Failure);
+        }
 
-        _challengeRepository.Save(challenge);
-        return new VerificationChallengeIssuedResult(challengeId, request.PlayerId, request.FlowType, expiresAtUtc);
+        var ready = challenge with { LifecycleState = new PendingChallengeState() };
+        return _challengeRepository.TryUpdate(challenge, ready)
+            ? AuthResult<VerificationChallengeIssuedResult>.Success(
+                new(challenge.ChallengeId, challenge.PlayerId, challenge.FlowType, challenge.ExpiresAtUtc))
+            : AuthResult<VerificationChallengeIssuedResult>.Fail(AuthErrorCode.ChallengeExpired, "Verification is no longer available.");
     }
 }
