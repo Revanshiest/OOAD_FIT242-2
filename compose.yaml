@@ -1,0 +1,29 @@
+services:
+  game:
+    build: .
+    depends_on:
+      mailpit:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${GAME_PORT:-8080}:8080"
+    environment:
+      AUTH_SMTP_HOST: mailpit
+      AUTH_SMTP_PORT: "1025"
+      AUTH_STORAGE_PATH: /app/data/auth-state.db
+      GAME_RULES_FILE: /app/config/rules.json
+    volumes:
+      - auth-data:/app/data
+      - type: bind
+        source: ${GAME_RULES_FILE:-./Game/Server/Rules/duel.json}
+        target: /app/config/rules.json
+        read_only: true
+        bind:
+          create_host_path: false
+
+  mailpit:
+    image: axllent/mailpit:v1.31.1
+    ports:
+      - "127.0.0.1:${MAILPIT_PORT:-8025}:8025"
+
+volumes:
+  auth-data:
