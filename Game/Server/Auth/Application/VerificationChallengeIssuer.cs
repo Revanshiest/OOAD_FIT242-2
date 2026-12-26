@@ -93,7 +93,7 @@ public sealed class VerificationChallengeIssuer(
         var ready = challenge with { LifecycleState = new PendingChallengeState() };
         return _challengeRepository.TryUpdate(challenge, ready)
             ? AuthResult<VerificationChallengeIssuedResult>.Success(
-                new(challenge.ChallengeId, challenge.PlayerId, challenge.FlowType, challenge.ExpiresAtUtc))
+                new(challenge.ChallengeId, challenge.PlayerId, challenge.FlowType, challenge.ExpiresAtUtc, _configuration.CodeLength))
             : AuthResult<VerificationChallengeIssuedResult>.Fail(AuthErrorCode.ChallengeExpired, "Verification is no longer available.");
     }
 }

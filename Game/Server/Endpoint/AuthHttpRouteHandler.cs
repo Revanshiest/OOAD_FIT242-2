@@ -194,6 +194,7 @@ public sealed class AuthHttpRouteHandler : IHttpRequestHandler
                     challengeId = issued.ChallengeId.Value,
                     playerId = issued.PlayerId.Value,
                     flowType = issued.FlowType.ToString(),
+                    codeLength = issued.CodeLength,
                     expiresAtUtc = issued.ExpiresAtUtc
                 }),
             CreateFailureResponse);
