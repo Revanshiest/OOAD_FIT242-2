@@ -1,7 +1,6 @@
 using Game.IoC;
 using GameServer.Auth.Application;
 using GameServer.Auth.Pregame;
-using GameServer.Combat;
 using GameServer.Endpoint;
 using GameServer.Pregame;
 using GameServer.Routing;

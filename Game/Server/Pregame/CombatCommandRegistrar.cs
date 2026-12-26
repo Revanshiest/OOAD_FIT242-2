@@ -2,7 +2,6 @@ using GameServer.Games.Pipeline;
 using System.Text.Json;
 using GameServer.Auth.Pregame;
 using GameServer.Combat;
-using GameServer.Pregame;
 using GameServer.Workers;
 using GameInstance = GameServer.Games.Game;
 

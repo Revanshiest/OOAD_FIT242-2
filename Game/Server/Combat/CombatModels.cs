@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using Game;
 using GameServer.Auth.Pregame;
 
 namespace GameServer.Combat;

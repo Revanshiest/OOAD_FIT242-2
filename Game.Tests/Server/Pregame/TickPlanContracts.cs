@@ -1,7 +1,6 @@
 using GameServer.Auth.Pregame;
 using GameServer.Combat;
 using GameServer.Games;
-using GameServer.Pregame;
 using Moq;
 
 namespace Game.Tests.Server.Pregame;

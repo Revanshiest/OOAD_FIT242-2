@@ -1,6 +1,4 @@
-using Game.IoC;
 using GameServer.Auth.Application;
-using GameServer.Auth.Domain;
 using GameServer.Auth.Infrastructure;
 using GameServer.Endpoint;
 using GameServer.IoC;

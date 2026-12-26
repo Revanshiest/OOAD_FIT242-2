@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using System.Text.Json;
-using Game;
 using GameServer.Auth.Application;
 using GameServer.Auth.Domain;
 using GameServer.Auth.Pregame;

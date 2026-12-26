@@ -1,14 +1,8 @@
-using System.Collections.Frozen;
 using System.Net;
 using System.Text.Json;
 using GameServer.Auth.Domain;
 using GameServer.Auth.Pregame;
-using GameServer.Combat;
-using GameServer.Games;
-using GameServer.Messaging;
 using GameServer.Pregame;
-using GameServer.Routing;
-using GameServer.Scaling;
 using static GameServer.Endpoint.PregameResponses;
 
 namespace GameServer.Endpoint;

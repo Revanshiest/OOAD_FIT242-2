@@ -1,7 +1,5 @@
 using System.Net;
 using System.Text.Json;
-using Game.IoC;
-using GameServer.Auth.Domain;
 using GameServer.Auth.Pregame;
 using GameServer.Combat;
 using GameServer.Endpoint;

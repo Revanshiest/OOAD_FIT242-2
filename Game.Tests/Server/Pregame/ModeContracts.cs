@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using Game.IoC;
 using GameServer.Auth.Domain;
 using GameServer.Auth.Pregame;
 using GameServer.IoC;
