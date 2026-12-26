@@ -32,7 +32,8 @@ public static class MatchSnapshotBuilder
                 matchRecord.WinnerPlayerId,
                 matchRecord.CompletionReason,
                 participants,
-                []) { WinnerPlayerIds = matchRecord.WinnerPlayerIds, RuleVersion = matchRecord.RuleSet.Version };
+                [])
+            { WinnerPlayerIds = matchRecord.WinnerPlayerIds, RuleVersion = matchRecord.RuleSet.Version };
         }
 
         IReadOnlyGameItem? meta = scope.Contains(CombatItemProperties.MatchMetaItemId)
@@ -77,7 +78,8 @@ public static class MatchSnapshotBuilder
             string.IsNullOrWhiteSpace(rawWinner) ? null : rawWinner,
             string.IsNullOrWhiteSpace(rawReason) ? null : rawReason,
             participants,
-            items) { WinnerPlayerIds = matchRecord.WinnerPlayerIds, RuleVersion = matchRecord.RuleSet.Version };
+            items)
+        { WinnerPlayerIds = matchRecord.WinnerPlayerIds, RuleVersion = matchRecord.RuleSet.Version };
     }
 
     private static MatchSnapshotItemDto MapItem(string itemId, IReadOnlyGameItem item)

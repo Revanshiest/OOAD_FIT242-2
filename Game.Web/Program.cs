@@ -73,68 +73,68 @@ public static class Program
         {
             Array.ForEach(Enumerable.Range(0, options.WorkerCount).ToArray(), _ => workerPool.StartWorker());
 
-        new RegisterIoCDependencyPregame(
-            authModule.PregameEntryGateway,
-            workerPool,
-            primaryRouter,
-            commandDeserializer,
-            matchmakingConfiguration,
-            eventBus,
-            timeProvider, book).Execute();
+            new RegisterIoCDependencyPregame(
+                authModule.PregameEntryGateway,
+                workerPool,
+                primaryRouter,
+                commandDeserializer,
+                matchmakingConfiguration,
+                eventBus,
+                timeProvider, book).Execute();
 
-        var matchScopes = Ioc.Resolve<IMatchScopeReader>(RegisterIoCDependencyPregame.ScopeReaderKey);
-        using MatchTickCoordinator tickCoordinator =
-            Ioc.Resolve<MatchTickCoordinator>(RegisterIoCDependencyPregame.TickCoordinatorKey);
-        PregameHttpRouteHandler pregameHttpHandler =
-            Ioc.Resolve<PregameHttpRouteHandler>(RegisterIoCDependencyPregame.HttpHandlerKey);
-        var authHttpHandler = Ioc.Resolve<IHttpRequestHandler>(RegisterIoCDependencyAuth.HttpHandlerKey);
-        StaticFileHttpRouteHandler staticFileHandler = new(options.WebRootDirectory);
-        HttpRouteTable compositeHandler = new([
-            authHttpHandler,
+            var matchScopes = Ioc.Resolve<IMatchScopeReader>(RegisterIoCDependencyPregame.ScopeReaderKey);
+            using MatchTickCoordinator tickCoordinator =
+                Ioc.Resolve<MatchTickCoordinator>(RegisterIoCDependencyPregame.TickCoordinatorKey);
+            PregameHttpRouteHandler pregameHttpHandler =
+                Ioc.Resolve<PregameHttpRouteHandler>(RegisterIoCDependencyPregame.HttpHandlerKey);
+            var authHttpHandler = Ioc.Resolve<IHttpRequestHandler>(RegisterIoCDependencyAuth.HttpHandlerKey);
+            StaticFileHttpRouteHandler staticFileHandler = new(options.WebRootDirectory);
+            HttpRouteTable compositeHandler = new([
+                authHttpHandler,
             pregameHttpHandler,
             staticFileHandler
-        ]);
+            ]);
 
-        var sessionAuthenticator = Ioc.Resolve<IAuthenticator>(RegisterIoCDependencyAuth.SessionAuthenticatorKey);
-        GameItemOwnershipAdmissionRule ownershipRule = new(matchScopes.TryGetGameScopeById, commandDeserializer.Permissions);
-        Endpoint endpoint = new(
-            sessionAuthenticator,
-            new InboundMessageParser(),
-            primaryRouter,
-            new PermissiveRateLimiter(),
-            timeProvider,
-            [ownershipRule.Evaluate]);
+            var sessionAuthenticator = Ioc.Resolve<IAuthenticator>(RegisterIoCDependencyAuth.SessionAuthenticatorKey);
+            GameItemOwnershipAdmissionRule ownershipRule = new(matchScopes.TryGetGameScopeById, commandDeserializer.Permissions);
+            Endpoint endpoint = new(
+                sessionAuthenticator,
+                new InboundMessageParser(),
+                primaryRouter,
+                new PermissiveRateLimiter(),
+                timeProvider,
+                [ownershipRule.Evaluate]);
 
-        using HttpListenerEndpointAdapter httpAdapter = new(
-            endpoint,
-            options.Port,
-            compositeHandler,
-            options.BindAddress);
+            using HttpListenerEndpointAdapter httpAdapter = new(
+                endpoint,
+                options.Port,
+                compositeHandler,
+                options.BindAddress);
 
-        tickCoordinator.Start();
-        httpAdapter.Start();
+            tickCoordinator.Start();
+            httpAdapter.Start();
 
-        Console.WriteLine(
-            $"Server started: bind={options.BindAddress}, port={options.Port}, workers={options.WorkerCount}, storage={authConfiguration.StoragePath}, smtp={authConfiguration.SmtpHost}:{authConfiguration.SmtpPort}");
-        Console.WriteLine($"Web interface: http://{options.BindAddress}:{options.Port}/ui/");
-        Console.WriteLine($"Health endpoint: http://{options.BindAddress}:{options.Port}/");
+            Console.WriteLine(
+                $"Server started: bind={options.BindAddress}, port={options.Port}, workers={options.WorkerCount}, storage={authConfiguration.StoragePath}, smtp={authConfiguration.SmtpHost}:{authConfiguration.SmtpPort}");
+            Console.WriteLine($"Web interface: http://{options.BindAddress}:{options.Port}/ui/");
+            Console.WriteLine($"Health endpoint: http://{options.BindAddress}:{options.Port}/");
 
-        using ManualResetEventSlim shutdownEvent = new(false);
-        void Shutdown(object? sender, ConsoleCancelEventArgs eventArgs)
-        {
-            eventArgs.Cancel = true;
-            shutdownEvent.Set();
-        }
-        Console.CancelKeyPress += Shutdown;
-        try
-        {
-            shutdownEvent.Wait();
-        }
-        finally
-        {
-            Console.CancelKeyPress -= Shutdown;
-        }
-        return 0;
+            using ManualResetEventSlim shutdownEvent = new(false);
+            void Shutdown(object? sender, ConsoleCancelEventArgs eventArgs)
+            {
+                eventArgs.Cancel = true;
+                shutdownEvent.Set();
+            }
+            Console.CancelKeyPress += Shutdown;
+            try
+            {
+                shutdownEvent.Wait();
+            }
+            finally
+            {
+                Console.CancelKeyPress -= Shutdown;
+            }
+            return 0;
         }
         finally
         {

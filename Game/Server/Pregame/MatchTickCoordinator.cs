@@ -117,19 +117,19 @@ public sealed class MatchTickCoordinator : IDisposable
 
     private bool Dispatch(MatchRecord matchRecord)
     {
-            int routingKey = WorkerMatchLauncher.ComputeRoutingKey(matchRecord.MatchId);
-            DispatchBotCommands(matchRecord, routingKey);
+        int routingKey = WorkerMatchLauncher.ComputeRoutingKey(matchRecord.MatchId);
+        DispatchBotCommands(matchRecord, routingKey);
 
-            string tickPayload = JsonSerializer.Serialize(new { matchId = matchRecord.MatchId.ToString() });
-            InboundMessage tickMessage = new(
-                routingKey,
-                matchRecord.MatchId.ToString(),
-                string.Empty,
-                CombatCommandNames.ServerAdvanceTick,
-                tickPayload);
+        string tickPayload = JsonSerializer.Serialize(new { matchId = matchRecord.MatchId.ToString() });
+        InboundMessage tickMessage = new(
+            routingKey,
+            matchRecord.MatchId.ToString(),
+            string.Empty,
+            CombatCommandNames.ServerAdvanceTick,
+            tickPayload);
 
-            MessageDispatchResult result = _primaryRouter.TryDispatch(tickMessage);
-            return result.IsEnqueued;
+        MessageDispatchResult result = _primaryRouter.TryDispatch(tickMessage);
+        return result.IsEnqueued;
     }
 
     public void HandleMatchCompleted(MatchCompletionEvent completionEvent)

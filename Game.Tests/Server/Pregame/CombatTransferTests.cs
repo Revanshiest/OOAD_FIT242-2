@@ -17,7 +17,8 @@ public sealed class CombatTransferTests
         CombatCommandRegistrar.Register(decoder, MatchmakingConfiguration.CreateDefault(), _ => { });
         var game = new GameActor(Guid.NewGuid().ToString(), GamePriority.Normal, new Scope());
         var message = new InboundMessage(0, game.GameId, "secret-token", CombatCommandNames.Fire,
-            """{"itemId":"ship","unsolicited":"not-a-command-field"}""") { AuthenticatedPlayerId = "alice" };
+            """{"itemId":"ship","unsolicited":"not-a-command-field"}""")
+        { AuthenticatedPlayerId = "alice" };
         game.Tell(decoder.Deserialize(message, game));
         game.Tell(decoder.Deserialize(new(0, game.GameId, "", CombatCommandNames.ServerAdvanceTick, "{}"), game));
 

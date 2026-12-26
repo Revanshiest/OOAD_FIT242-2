@@ -41,7 +41,7 @@ public sealed class RuleBook
             .Select(item => Require(item.Initial with { Value = item.Suggested! })).ToImmutableArray();
         Presets = presets.Select(preset => new GameRuleSet(new(preset.Name),
             Apply(defaults, preset.Changes.Select(change => new GameRuleDefinition(change.Key, "", change.Value))))
-            { Version = version }).ToImmutableArray();
+        { Version = version }).ToImmutableArray();
         if (Presets.IsEmpty || defaults.IsEmpty)
         {
             throw new ArgumentException("At least one preset and setting are required.");
