@@ -17,7 +17,9 @@ public sealed class SqlitePlayerSessionRepository(SqliteAuthDatabase database) :
         "SELECT session_id, player_id, token_hash, issued_at_utc, expires_at_utc, status FROM player_sessions ";
 
     private const string UpdateSessionSql =
-        "UPDATE player_sessions SET status = $nextStatus WHERE session_id = $sessionId AND status = $expectedStatus;";
+        "UPDATE player_sessions SET status = $nextStatus, expires_at_utc = $nextExpiry "
+        + "WHERE session_id = $sessionId AND status = $expectedStatus AND expires_at_utc = $expectedExpiry "
+        + "AND player_id = $playerId AND token_hash = $tokenHash AND issued_at_utc = $issuedAt;";
 
     private readonly SqliteAuthDatabase _database =
         database ?? throw new ArgumentNullException(nameof(database));
@@ -59,9 +61,19 @@ public sealed class SqlitePlayerSessionRepository(SqliteAuthDatabase database) :
         ArgumentNullException.ThrowIfNull(expectedCurrent);
         ArgumentNullException.ThrowIfNull(updatedSession);
 
+        if (!expectedCurrent.HasSameIdentity(updatedSession))
+        {
+            return false;
+        }
+
         int affectedRows = _database.ExecuteNonQuery(UpdateSessionSql, parameters =>
         {
             _ = parameters.AddWithValue("$sessionId", expectedCurrent.SessionId.ToString());
+            parameters.AddWithValue("$playerId", expectedCurrent.PlayerId.Value);
+            parameters.AddWithValue("$issuedAt", SqliteAuthDatabase.FormatTimestamp(expectedCurrent.IssuedAtUtc));
+            parameters.AddWithValue("$tokenHash", expectedCurrent.TokenHash.ToArray());
+            parameters.AddWithValue("$expectedExpiry", SqliteAuthDatabase.FormatTimestamp(expectedCurrent.ExpiresAtUtc));
+            parameters.AddWithValue("$nextExpiry", SqliteAuthDatabase.FormatTimestamp(updatedSession.ExpiresAtUtc));
             _ = parameters.AddWithValue("$expectedStatus", (int)expectedCurrent.LifecycleState.Status);
             _ = parameters.AddWithValue("$nextStatus", (int)updatedSession.LifecycleState.Status);
         });

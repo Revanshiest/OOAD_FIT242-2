@@ -35,7 +35,12 @@ public sealed class InMemoryPlayerSessionRepository : IPlayerSessionRepository
         ArgumentNullException.ThrowIfNull(expectedCurrent);
         ArgumentNullException.ThrowIfNull(updatedSession);
 
-        return _sessionsById.TryUpdate(expectedCurrent.SessionId, updatedSession, expectedCurrent);
+        return expectedCurrent.HasSameIdentity(updatedSession)
+            && _sessionsById.TryGetValue(expectedCurrent.SessionId, out var stored)
+            && stored.HasSameIdentity(expectedCurrent)
+            && stored.ExpiresAtUtc == expectedCurrent.ExpiresAtUtc
+            && stored.LifecycleState.Status == expectedCurrent.LifecycleState.Status
+            && _sessionsById.TryUpdate(expectedCurrent.SessionId, updatedSession, stored);
     }
 
     private static string ConvertToKey(ImmutableArray<byte> tokenHash) =>
