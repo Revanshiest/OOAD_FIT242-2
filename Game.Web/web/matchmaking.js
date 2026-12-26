@@ -27,7 +27,7 @@ export function bindMatchmaking({ api, state, elements, addLog, showAlert, hideA
       if (current === sequence) showStatus(status);
     } catch (error) {
       if (error.name === "AbortError") return;
-      if (error.name !== "AbortError") elements.matchmakingBadge.textContent = "Статус недоступен";
+      if (current === sequence) elements.matchmakingBadge.textContent = "Статус недоступен";
     }
   }
 

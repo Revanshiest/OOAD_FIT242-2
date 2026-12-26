@@ -103,10 +103,13 @@ function start() {
     state.lastCompletedMatchId = "";
     matchView.deactivate();
     matchView.resetArenaUi();
-    state.readModel = null;
+    clearRuleSelection();
     state.logs = [];
     renderLogs();
-    elements.rulesList.replaceChildren();
+    elements.createdLobbyCode.textContent = "";
+    elements.joinLobbyInput.value = "";
+    elements.globalBanner.textContent = "";
+    hideAlert(elements.globalBanner);
     elements.createdLobbyBox.classList.add("hidden");
     elements.btnCloseLobby.classList.add("hidden");
     sessionStorage.removeItem(SESSION_KEY);
@@ -222,7 +225,7 @@ function start() {
   const shared = { state, elements, api, addLog, showAlert, hideAlert };
   const { switchAuthTab } = bindAuthentication({ ...shared, timers, saveSession, showAppShell });
   const { refreshServerStats, refreshProfile } = bindTelemetry(shared);
-  const { refreshRuleReadModel, loadRulePresets } = bindRules(shared);
+  const { refreshRuleReadModel, loadRulePresets, clearRuleSelection } = bindRules(shared);
   const matchView = bindMatchView({ ...shared, switchView, refreshRuleReadModel });
   const { pollMatchmakingStatus } = bindMatchmaking({
     ...shared, switchView, openMatchArena: matchView.openMatchArena, refreshRuleReadModel

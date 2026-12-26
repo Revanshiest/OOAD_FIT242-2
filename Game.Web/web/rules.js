@@ -104,6 +104,21 @@ export function bindRules({ api, state, elements, showAlert }) {
       : api.approveRule(id, { ...rule, value }, code), "Настройка сохранена.");
   }
 
+  function clearRuleSelection() {
+    generation++;
+    state.readModel = null;
+    state.selectedRuleSetId = "";
+    elements.presetSelect.replaceChildren();
+    elements.presetSelect.disabled = false;
+    elements.rulesReadModelMeta.textContent = "";
+    elements.rulesScopeHint.textContent = "";
+    elements.rulesList.replaceChildren();
+    elements.rulesList.inert = false;
+    raw.value = "";
+    status.textContent = "";
+    replace.disabled = true;
+  }
+
   function refreshRuleReadModel() {
     state.readModel = null;
     elements.rulesList.replaceChildren();
@@ -129,5 +144,5 @@ export function bindRules({ api, state, elements, showAlert }) {
   elements.btnSelectRules.addEventListener("click", refreshRuleReadModel);
   replace.addEventListener("click", () => void update((id, code) =>
     api.replaceRules(id, raw.value, code), "Набор настроек заменен."));
-  return { refreshRuleReadModel, loadRulePresets };
+  return { refreshRuleReadModel, loadRulePresets, clearRuleSelection };
 }
