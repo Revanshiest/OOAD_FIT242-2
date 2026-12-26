@@ -16,7 +16,7 @@ public sealed class VerificationChallengeIssuer(
     ISecureSecretGenerator secretGenerator,
     ISecretHasher secretHasher,
     TimeProvider timeProvider,
-    AuthConfiguration configuration)
+    VerificationSettings configuration)
 {
     private readonly IVerificationChallengeRepository _challengeRepository =
         challengeRepository ?? throw new ArgumentNullException(nameof(challengeRepository));
@@ -28,7 +28,7 @@ public sealed class VerificationChallengeIssuer(
         secretHasher ?? throw new ArgumentNullException(nameof(secretHasher));
     private readonly TimeProvider _timeProvider =
         timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
-    private readonly AuthConfiguration _configuration =
+    private readonly VerificationSettings _configuration =
         (configuration ?? throw new ArgumentNullException(nameof(configuration))).Validate();
 
     public Task<AuthResult<VerificationChallengeIssuedResult>> IssueAsync(
@@ -66,8 +66,8 @@ public sealed class VerificationChallengeIssuer(
         CancellationToken cancellationToken)
     {
         VerificationChallengeId challengeId = VerificationChallengeId.New();
-        DateTimeOffset expiresAtUtc = currentUtc + _configuration.VerificationCodeTimeToLive;
-        string plainCode = _secretGenerator.GenerateNumericCode(_configuration.VerificationCodeLength);
+        DateTimeOffset expiresAtUtc = currentUtc + _configuration.TimeToLive;
+        string plainCode = _secretGenerator.GenerateNumericCode(_configuration.CodeLength);
         VerificationCodeEmailMessage emailMessage = new(
             request.Email,
             request.PlayerId,
@@ -101,7 +101,7 @@ public sealed class VerificationChallengeIssuer(
             createdAtUtc,
             expiresAtUtc,
             failedAttempts: 0,
-            _configuration.MaximumVerificationAttempts,
+            _configuration.MaximumAttempts,
             new PendingChallengeState());
 
         _challengeRepository.Save(challenge);

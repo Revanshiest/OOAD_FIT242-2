@@ -54,7 +54,7 @@ public static class AuthModuleFactory
         AuthDomainEventBus downstreamEventBus)
     {
         ArgumentNullException.ThrowIfNull(configuration);
-        AuthConfiguration validatedConfiguration = configuration.Validate();
+        AuthConfiguration validatedConfiguration = configuration.ValidateAuthentication();
         SqliteAuthDatabase database = new(validatedConfiguration.StoragePath);
         AuthRepositoryBundle repositories = new(
             new SqlitePlayerAccountRepository(database),
@@ -76,7 +76,7 @@ public static class AuthModuleFactory
         ArgumentNullException.ThrowIfNull(context.TimeProvider);
         ArgumentNullException.ThrowIfNull(context.DownstreamEventBus);
 
-        AuthConfiguration validatedConfiguration = context.Configuration.Validate();
+        AuthConfiguration validatedConfiguration = context.Configuration.ValidateAuthentication();
         CryptographicSecretGenerator secretGenerator = new();
         Sha256ContextSecretHasher secretHasher = new();
         Pbkdf2PasswordHasher passwordHasher = new(validatedConfiguration.PasswordHashIterations);
@@ -87,7 +87,7 @@ public static class AuthModuleFactory
             secretGenerator,
             secretHasher,
             context.DownstreamEventBus,
-            validatedConfiguration);
+            validatedConfiguration.SessionTimeToLive);
         EnterLobbyOnAuthPolicy enterLobbyPolicy = new(enterLobbyHandler);
 
         AuthDomainEventBus authFlowEventBus = context.DownstreamEventBus
@@ -100,7 +100,7 @@ public static class AuthModuleFactory
             secretGenerator,
             secretHasher,
             context.TimeProvider,
-            validatedConfiguration);
+            validatedConfiguration.Verification);
         CreateAccountCommandHandler createAccountHandler = new(
             repositories.AccountRepository,
             passwordHasher,
@@ -118,7 +118,7 @@ public static class AuthModuleFactory
             authFlowEventBus,
             enterLobbyPolicy,
             context.TimeProvider,
-            validatedConfiguration);
+            validatedConfiguration.Verification);
         SessionManagementService sessionService = new(
             repositories.SessionRepository,
             repositories.LobbyEntryRepository,

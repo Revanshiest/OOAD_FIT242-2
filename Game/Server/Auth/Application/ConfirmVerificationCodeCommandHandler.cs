@@ -15,7 +15,7 @@ public sealed class ConfirmVerificationCodeCommandHandler
     private readonly IAuthDomainEventPublisher _eventPublisher;
     private readonly EnterLobbyOnAuthPolicy _enterLobbyPolicy;
     private readonly TimeProvider _timeProvider;
-    private readonly AuthConfiguration _configuration;
+    private readonly VerificationSettings _configuration;
     private readonly FrozenDictionary<AuthFlowType, Func<VerificationChallenge, DateTimeOffset, AuthResult<PlayerAccount>>> _flowHandlers;
 
     public ConfirmVerificationCodeCommandHandler(
@@ -25,7 +25,7 @@ public sealed class ConfirmVerificationCodeCommandHandler
         IAuthDomainEventPublisher eventPublisher,
         EnterLobbyOnAuthPolicy enterLobbyPolicy,
         TimeProvider timeProvider,
-        AuthConfiguration configuration)
+        VerificationSettings configuration)
     {
         _accountRepository = accountRepository ?? throw new ArgumentNullException(nameof(accountRepository));
         _challengeRepository = challengeRepository ?? throw new ArgumentNullException(nameof(challengeRepository));
@@ -47,7 +47,7 @@ public sealed class ConfirmVerificationCodeCommandHandler
         ArgumentNullException.ThrowIfNull(command);
 
         return VerificationCodeFormat
-            .NormalizeAndValidate(command.RawCode, _configuration.VerificationCodeLength)
+            .NormalizeAndValidate(command.RawCode, _configuration.CodeLength)
             .Bind(normalizedCode => ConfirmWithRetry(command.ChallengeId, normalizedCode, MaximumConcurrencyRetries));
     }
 

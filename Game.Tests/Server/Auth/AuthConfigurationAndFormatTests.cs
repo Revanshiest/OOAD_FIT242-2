@@ -1,3 +1,4 @@
+using GameServer.Auth.Infrastructure;
 using GameServer.Auth.Application;
 using GameServer.Auth.Domain;
 using GameServer.Auth.Ports;

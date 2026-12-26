@@ -12,7 +12,7 @@ public sealed class EnterLobbyCommandHandler(
     ISecureSecretGenerator secretGenerator,
     ISecretHasher secretHasher,
     IAuthDomainEventPublisher eventPublisher,
-    AuthConfiguration configuration)
+    TimeSpan sessionTimeToLive)
 {
     private readonly IPlayerSessionRepository _sessionRepository =
         sessionRepository ?? throw new ArgumentNullException(nameof(sessionRepository));
@@ -24,9 +24,6 @@ public sealed class EnterLobbyCommandHandler(
         secretHasher ?? throw new ArgumentNullException(nameof(secretHasher));
     private readonly IAuthDomainEventPublisher _eventPublisher =
         eventPublisher ?? throw new ArgumentNullException(nameof(eventPublisher));
-    private readonly AuthConfiguration _configuration =
-        (configuration ?? throw new ArgumentNullException(nameof(configuration))).Validate();
-
     public LobbyAdmissionResult Handle(EnterLobbyCommand command)
     {
         ArgumentNullException.ThrowIfNull(command);
@@ -35,7 +32,7 @@ public sealed class EnterLobbyCommandHandler(
         string accessToken = _secretGenerator.GenerateSessionToken();
         ImmutableArray<byte> tokenHash = _secretHasher.HashSessionToken(accessToken);
         DateTimeOffset issuedAtUtc = command.OccurredAtUtc;
-        DateTimeOffset expiresAtUtc = issuedAtUtc + _configuration.SessionTimeToLive;
+        DateTimeOffset expiresAtUtc = issuedAtUtc + sessionTimeToLive;
 
         PlayerSession session = new(
             sessionId,

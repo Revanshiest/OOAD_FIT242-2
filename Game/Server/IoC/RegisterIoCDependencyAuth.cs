@@ -49,7 +49,7 @@ public sealed class RegisterIoCDependencyAuth : ICommand
         TimeProvider timeProvider,
         Func<AuthConfiguration, IVerificationCodeMailGateway, TimeProvider, AuthModule> moduleFactory)
     {
-        _configuration = (configuration ?? throw new ArgumentNullException(nameof(configuration))).Validate();
+        _configuration = (configuration ?? throw new ArgumentNullException(nameof(configuration))).ValidateAuthentication();
         _mailGateway = mailGateway ?? throw new ArgumentNullException(nameof(mailGateway));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _moduleFactory = moduleFactory ?? throw new ArgumentNullException(nameof(moduleFactory));
