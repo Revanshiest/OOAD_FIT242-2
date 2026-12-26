@@ -7,10 +7,18 @@ export class ApiError extends Error {
 }
 
 export function createApiClient(getAccessToken, onUnauthorized) {
+  let session = new AbortController();
+
+  function cancelPending() {
+    session.abort();
+    session = new AbortController();
+  }
+
   async function request(path, options = {}) {
+    const { signal } = session;
     const headers = {
       Accept: "application/json",
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...(options.body || options.rawBody ? { "Content-Type": "application/json" } : {}),
       ...(options.headers || {})
     };
 
@@ -22,11 +30,13 @@ export function createApiClient(getAccessToken, onUnauthorized) {
     const response = await fetch(path, {
       method: options.method || "GET",
       headers,
-      body: options.body ? JSON.stringify(options.body) : undefined,
+      signal,
+      body: options.rawBody ?? (options.body ? JSON.stringify(options.body) : undefined),
       cache: "no-store"
     });
 
     const rawText = await response.text();
+    signal.throwIfAborted();
     let payload = null;
     if (rawText) {
       try {
@@ -48,10 +58,22 @@ export function createApiClient(getAccessToken, onUnauthorized) {
       );
     }
 
+    if (!payload || typeof payload !== "object") {
+      throw new ApiError(response.status, "InvalidResponse", "Некорректный формат ответа сервера.");
+    }
     return payload;
   }
 
   return {
+    cancelPending,
+    replaceRules: async (ruleSetId, raw, inviteCode) => {
+      const rules = JSON.parse(raw);
+      if (!rules || typeof rules !== "object" || Array.isArray(rules)) {
+        throw new TypeError("Ожидается объект JSON.");
+      }
+      const fields = JSON.stringify({ ruleSetId, inviteCode }).slice(0, -1);
+      return request("/rules/replace", { method: "POST", rawBody: `${fields},"rules":${raw}}` });
+    },
     healthCheck: () => request("/", { authenticated: false, redirectOnUnauthorized: false }),
     register: (playerId, email, password) =>
       request("/auth/register", {
