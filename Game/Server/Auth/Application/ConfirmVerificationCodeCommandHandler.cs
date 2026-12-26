@@ -5,53 +5,47 @@ using GameServer.Auth.Ports;
 
 namespace GameServer.Auth.Application;
 
-public sealed class ConfirmVerificationCodeCommandHandler
+public sealed class ConfirmVerificationCodeCommandHandler : IIdentityVerification<ConfirmVerificationCodeCommand>
 {
     private const int MaximumConcurrencyRetries = 16;
 
     private readonly IPlayerAccountRepository _accountRepository;
     private readonly IVerificationChallengeRepository _challengeRepository;
     private readonly ISecretHasher _secretHasher;
-    private readonly IAuthDomainEventPublisher _eventPublisher;
-    private readonly EnterLobbyOnAuthPolicy _enterLobbyPolicy;
     private readonly TimeProvider _timeProvider;
-    private readonly AuthConfiguration _configuration;
-    private readonly FrozenDictionary<AuthFlowType, Func<VerificationChallenge, DateTimeOffset, AuthResult<PlayerAccount>>> _flowHandlers;
+    private readonly VerificationSettings _configuration;
+    private readonly FrozenDictionary<AuthFlowType, Func<VerificationChallenge, DateTimeOffset, AuthResult<VerifiedIdentity>>> _flowHandlers;
 
     public ConfirmVerificationCodeCommandHandler(
         IPlayerAccountRepository accountRepository,
         IVerificationChallengeRepository challengeRepository,
         ISecretHasher secretHasher,
-        IAuthDomainEventPublisher eventPublisher,
-        EnterLobbyOnAuthPolicy enterLobbyPolicy,
         TimeProvider timeProvider,
-        AuthConfiguration configuration)
+        VerificationSettings configuration)
     {
         _accountRepository = accountRepository ?? throw new ArgumentNullException(nameof(accountRepository));
         _challengeRepository = challengeRepository ?? throw new ArgumentNullException(nameof(challengeRepository));
         _secretHasher = secretHasher ?? throw new ArgumentNullException(nameof(secretHasher));
-        _eventPublisher = eventPublisher ?? throw new ArgumentNullException(nameof(eventPublisher));
-        _enterLobbyPolicy = enterLobbyPolicy ?? throw new ArgumentNullException(nameof(enterLobbyPolicy));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _configuration = (configuration ?? throw new ArgumentNullException(nameof(configuration))).Validate();
 
-        _flowHandlers = new Dictionary<AuthFlowType, Func<VerificationChallenge, DateTimeOffset, AuthResult<PlayerAccount>>>
+        _flowHandlers = new Dictionary<AuthFlowType, Func<VerificationChallenge, DateTimeOffset, AuthResult<VerifiedIdentity>>>
         {
             [AuthFlowType.Registration] = CompleteRegistrationFlow,
             [AuthFlowType.Login] = CompleteLoginFlow
         }.ToFrozenDictionary();
     }
 
-    public AuthResult<AuthenticationCompletedResult> Handle(ConfirmVerificationCodeCommand command)
+    public AuthResult<VerifiedIdentity> Verify(ConfirmVerificationCodeCommand command)
     {
         ArgumentNullException.ThrowIfNull(command);
 
         return VerificationCodeFormat
-            .NormalizeAndValidate(command.RawCode, _configuration.VerificationCodeLength)
+            .NormalizeAndValidate(command.RawCode, _configuration.CodeLength)
             .Bind(normalizedCode => ConfirmWithRetry(command.ChallengeId, normalizedCode, MaximumConcurrencyRetries));
     }
 
-    private AuthResult<AuthenticationCompletedResult> ConfirmWithRetry(
+    private AuthResult<VerifiedIdentity> ConfirmWithRetry(
         VerificationChallengeId challengeId,
         string normalizedCode,
         int remainingRetries)
@@ -59,12 +53,12 @@ public sealed class ConfirmVerificationCodeCommandHandler
         DateTimeOffset currentUtc = _timeProvider.GetUtcNow();
         return _challengeRepository.FindById(challengeId).Match(
             challenge => EvaluateChallenge(challenge, normalizedCode, currentUtc, remainingRetries),
-            () => AuthResult<AuthenticationCompletedResult>.Fail(
+            () => AuthResult<VerifiedIdentity>.Fail(
                 AuthErrorCode.ChallengeNotFound,
                 "Verification challenge was not found."));
     }
 
-    private AuthResult<AuthenticationCompletedResult> EvaluateChallenge(
+    private AuthResult<VerifiedIdentity> EvaluateChallenge(
         VerificationChallenge challenge,
         string normalizedCode,
         DateTimeOffset currentUtc,
@@ -73,16 +67,16 @@ public sealed class ConfirmVerificationCodeCommandHandler
             activeChallenge => VerifyCodeMatch(activeChallenge, normalizedCode, currentUtc, remainingRetries),
             failure => HandleInactiveChallenge(challenge, failure));
 
-    private AuthResult<AuthenticationCompletedResult> HandleInactiveChallenge(
+    private AuthResult<VerifiedIdentity> HandleInactiveChallenge(
         VerificationChallenge challenge,
         AuthFailure failure)
     {
         _ = failure.ErrorCode == AuthErrorCode.ChallengeExpired
             && _challengeRepository.TryUpdate(challenge, challenge.MarkExpired());
-        return AuthResult<AuthenticationCompletedResult>.Fail(failure);
+        return AuthResult<VerifiedIdentity>.Fail(failure);
     }
 
-    private AuthResult<AuthenticationCompletedResult> VerifyCodeMatch(
+    private AuthResult<VerifiedIdentity> VerifyCodeMatch(
         VerificationChallenge challenge,
         string normalizedCode,
         DateTimeOffset currentUtc,
@@ -97,7 +91,7 @@ public sealed class ConfirmVerificationCodeCommandHandler
             : RecordFailedAttempt(challenge, normalizedCode, remainingRetries);
     }
 
-    private AuthResult<AuthenticationCompletedResult> RecordFailedAttempt(
+    private AuthResult<VerifiedIdentity> RecordFailedAttempt(
         VerificationChallenge challenge,
         string normalizedCode,
         int remainingRetries)
@@ -107,16 +101,16 @@ public sealed class ConfirmVerificationCodeCommandHandler
 
         return updatedAtomically
             ? updatedChallenge.LifecycleState.Status == ChallengeLifecycleStatus.Exhausted
-                ? AuthResult<AuthenticationCompletedResult>.Fail(
+                ? AuthResult<VerifiedIdentity>.Fail(
                     AuthErrorCode.ChallengeAttemptsExhausted,
                     "Verification attempt limit has been exceeded.")
-                : AuthResult<AuthenticationCompletedResult>.Fail(
+                : AuthResult<VerifiedIdentity>.Fail(
                     AuthErrorCode.InvalidVerificationCode,
                     "Verification code does not match.")
             : RetryOnConflict(challenge.ChallengeId, normalizedCode, remainingRetries);
     }
 
-    private AuthResult<AuthenticationCompletedResult> TransitionToVerified(
+    private AuthResult<VerifiedIdentity> TransitionToVerified(
         VerificationChallenge challenge,
         string normalizedCode,
         DateTimeOffset currentUtc,
@@ -129,73 +123,36 @@ public sealed class ConfirmVerificationCodeCommandHandler
                 : RetryOnConflict(challenge.ChallengeId, normalizedCode, remainingRetries);
         });
 
-    private AuthResult<AuthenticationCompletedResult> RetryOnConflict(
+    private AuthResult<VerifiedIdentity> RetryOnConflict(
         VerificationChallengeId challengeId,
         string normalizedCode,
         int remainingRetries) =>
         remainingRetries > 1
             ? ConfirmWithRetry(challengeId, normalizedCode, remainingRetries - 1)
-            : AuthResult<AuthenticationCompletedResult>.Fail(
+            : AuthResult<VerifiedIdentity>.Fail(
                 AuthErrorCode.ChallengeAlreadyUsed,
                 "Verification challenge state changed concurrently.");
 
-    private AuthResult<AuthenticationCompletedResult> CompleteAuthenticatedFlow(
+    private AuthResult<VerifiedIdentity> CompleteAuthenticatedFlow(
         VerificationChallenge verifiedChallenge,
         DateTimeOffset currentUtc)
     {
-        Func<VerificationChallenge, DateTimeOffset, AuthResult<PlayerAccount>> flowHandler =
+        Func<VerificationChallenge, DateTimeOffset, AuthResult<VerifiedIdentity>> flowHandler =
             _flowHandlers.GetValueOrDefault(verifiedChallenge.FlowType)
             ?? throw new InvalidOperationException($"Unsupported flow type: {verifiedChallenge.FlowType}.");
 
-        return flowHandler(verifiedChallenge, currentUtc).Bind(_ =>
-            _enterLobbyPolicy.TakeLatestAdmission(verifiedChallenge.PlayerId).Match(
-                admission => AuthResult<AuthenticationCompletedResult>.Success(
-                    new AuthenticationCompletedResult(
-                        admission.Session,
-                        admission.LobbyEntry,
-                        verifiedChallenge.FlowType)),
-                () => AuthResult<AuthenticationCompletedResult>.Fail(
-                    AuthErrorCode.SessionNotFound,
-                    "Lobby session was not issued by authentication policy.")));
+        return flowHandler(verifiedChallenge, currentUtc);
     }
 
-    private AuthResult<PlayerAccount> CompleteRegistrationFlow(
-        VerificationChallenge verifiedChallenge,
-        DateTimeOffset currentUtc)
-    {
-        PlayerAccount pendingAccount = PlayerAccount.CreatePending(
-            verifiedChallenge.PlayerId,
-            verifiedChallenge.Email,
-            verifiedChallenge.PendingPasswordHash,
-            currentUtc);
+    private AuthResult<VerifiedIdentity> CompleteRegistrationFlow(VerificationChallenge challenge, DateTimeOffset now) =>
+        PlayerAccount.CreatePending(challenge.PlayerId, challenge.Email, challenge.PendingPasswordHash, now)
+            .Activate().Bind(_accountRepository.TryCreate)
+            .Map(account => new VerifiedIdentity(account.PlayerId, challenge.FlowType, now,
+                events => events.Publish(new PlayerAuthenticatedOnRegistrationEvent(account.PlayerId, account.Email, now))));
 
-        return pendingAccount.Activate()
-            .Bind(_accountRepository.TryCreate)
-            .Map(createdAccount =>
-            {
-                _eventPublisher.Publish(
-                    new PlayerAuthenticatedOnRegistrationEvent(
-                        createdAccount.PlayerId,
-                        createdAccount.Email,
-                        currentUtc));
-                return createdAccount;
-            });
-    }
-
-    private AuthResult<PlayerAccount> CompleteLoginFlow(
-        VerificationChallenge verifiedChallenge,
-        DateTimeOffset currentUtc) =>
-        _accountRepository.FindByPlayerId(verifiedChallenge.PlayerId).Match(
-            existingAccount =>
-            {
-                _eventPublisher.Publish(
-                    new PlayerAuthorizedOnLoginEvent(
-                        existingAccount.PlayerId,
-                        existingAccount.Email,
-                        currentUtc));
-                return AuthResult<PlayerAccount>.Success(existingAccount);
-            },
-            () => AuthResult<PlayerAccount>.Fail(
-                AuthErrorCode.AccountNotFound,
-                "Player account was not found."));
+    private AuthResult<VerifiedIdentity> CompleteLoginFlow(VerificationChallenge challenge, DateTimeOffset now) =>
+        _accountRepository.FindByPlayerId(challenge.PlayerId).Match(
+            account => AuthResult<VerifiedIdentity>.Success(new(account.PlayerId, challenge.FlowType, now,
+                events => events.Publish(new PlayerAuthorizedOnLoginEvent(account.PlayerId, account.Email, now)))),
+            () => AuthResult<VerifiedIdentity>.Fail(AuthErrorCode.AccountNotFound, "Player account was not found."));
 }

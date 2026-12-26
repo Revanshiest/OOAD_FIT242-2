@@ -8,16 +8,17 @@ namespace GameServer.Auth.Infrastructure.Sqlite;
 
 public sealed class SqlitePlayerSessionRepository(SqliteAuthDatabase database) : IPlayerSessionRepository
 {
-    private const string UpsertSessionSql =
+    private const string InsertSessionSql =
         "INSERT INTO player_sessions (session_id, player_id, token_hash, issued_at_utc, expires_at_utc, status) "
-        + "VALUES ($sessionId, $playerId, $tokenHash, $issuedAt, $expiresAt, $status) "
-        + "ON CONFLICT(session_id) DO UPDATE SET status = excluded.status;";
+        + "VALUES ($sessionId, $playerId, $tokenHash, $issuedAt, $expiresAt, $status);";
 
     private const string SelectColumnsSql =
         "SELECT session_id, player_id, token_hash, issued_at_utc, expires_at_utc, status FROM player_sessions ";
 
     private const string UpdateSessionSql =
-        "UPDATE player_sessions SET status = $nextStatus WHERE session_id = $sessionId AND status = $expectedStatus;";
+        "UPDATE player_sessions SET status = $nextStatus, expires_at_utc = $nextExpiry "
+        + "WHERE session_id = $sessionId AND status = $expectedStatus AND expires_at_utc = $expectedExpiry "
+        + "AND player_id = $playerId AND token_hash = $tokenHash AND issued_at_utc = $issuedAt;";
 
     private readonly SqliteAuthDatabase _database =
         database ?? throw new ArgumentNullException(nameof(database));
@@ -26,14 +27,14 @@ public sealed class SqlitePlayerSessionRepository(SqliteAuthDatabase database) :
     {
         ArgumentNullException.ThrowIfNull(session);
 
-        _ = _database.ExecuteNonQuery(UpsertSessionSql, parameters =>
+        _ = _database.ExecuteNonQuery(InsertSessionSql, parameters =>
         {
             _ = parameters.AddWithValue("$sessionId", session.SessionId.ToString());
             _ = parameters.AddWithValue("$playerId", session.PlayerId.Value);
             _ = parameters.AddWithValue("$tokenHash", session.TokenHash.ToArray());
             _ = parameters.AddWithValue("$issuedAt", SqliteAuthDatabase.FormatTimestamp(session.IssuedAtUtc));
             _ = parameters.AddWithValue("$expiresAt", SqliteAuthDatabase.FormatTimestamp(session.ExpiresAtUtc));
-            _ = parameters.AddWithValue("$status", (int)session.LifecycleState.Status);
+            _ = parameters.AddWithValue("$status", SqliteLifecycleStateMapper.Encode(session.LifecycleState.Status));
         });
     }
 
@@ -59,11 +60,21 @@ public sealed class SqlitePlayerSessionRepository(SqliteAuthDatabase database) :
         ArgumentNullException.ThrowIfNull(expectedCurrent);
         ArgumentNullException.ThrowIfNull(updatedSession);
 
+        if (!expectedCurrent.HasSameIdentity(updatedSession))
+        {
+            return false;
+        }
+
         int affectedRows = _database.ExecuteNonQuery(UpdateSessionSql, parameters =>
         {
             _ = parameters.AddWithValue("$sessionId", expectedCurrent.SessionId.ToString());
-            _ = parameters.AddWithValue("$expectedStatus", (int)expectedCurrent.LifecycleState.Status);
-            _ = parameters.AddWithValue("$nextStatus", (int)updatedSession.LifecycleState.Status);
+            parameters.AddWithValue("$playerId", expectedCurrent.PlayerId.Value);
+            parameters.AddWithValue("$issuedAt", SqliteAuthDatabase.FormatTimestamp(expectedCurrent.IssuedAtUtc));
+            parameters.AddWithValue("$tokenHash", expectedCurrent.TokenHash.ToArray());
+            parameters.AddWithValue("$expectedExpiry", SqliteAuthDatabase.FormatTimestamp(expectedCurrent.ExpiresAtUtc));
+            parameters.AddWithValue("$nextExpiry", SqliteAuthDatabase.FormatTimestamp(updatedSession.ExpiresAtUtc));
+            _ = parameters.AddWithValue("$expectedStatus", SqliteLifecycleStateMapper.Encode(expectedCurrent.LifecycleState.Status));
+            _ = parameters.AddWithValue("$nextStatus", SqliteLifecycleStateMapper.Encode(updatedSession.LifecycleState.Status));
         });
 
         return affectedRows == 1;

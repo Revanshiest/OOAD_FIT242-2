@@ -17,7 +17,6 @@ public sealed record ConfirmVerificationCodeCommand(
 
 public sealed record EnterLobbyCommand(
     PlayerId PlayerId,
-    EmailAddress Email,
     DateTimeOffset OccurredAtUtc);
 
 public sealed record RevokeSessionCommand(string RawAccessToken);

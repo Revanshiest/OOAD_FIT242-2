@@ -1,6 +1,22 @@
 using System.Globalization;
 
-namespace GameServer.Auth.Domain;
+using GameServer.Auth.Domain;
+
+namespace GameServer.Auth.Infrastructure;
+
+public sealed record SmtpSettings(string Host, int Port, EmailAddress Sender, TimeSpan Timeout)
+{
+    public SmtpSettings Validate()
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(Host);
+        ArgumentOutOfRangeException.ThrowIfLessThan(Port, AuthConfiguration.MinimumPortNumber);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(Port, AuthConfiguration.MaximumPortNumber);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(Timeout, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(Timeout, TimeSpan.FromMilliseconds(int.MaxValue));
+        _ = EmailAddress.Parse(Sender.Value);
+        return this;
+    }
+}
 
 public sealed record AuthConfiguration
 {
@@ -79,23 +95,24 @@ public sealed record AuthConfiguration
         }.Validate();
     }
 
-    public AuthConfiguration Validate()
+    public VerificationSettings Verification =>
+        new(VerificationCodeLength, VerificationCodeTimeToLive, MaximumVerificationAttempts, ResendCooldown);
+
+    public SmtpSettings Smtp => new(SmtpHost, SmtpPort, SenderAddress, SmtpTimeout);
+
+    public AuthConfiguration ValidateAuthentication()
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(SmtpHost);
-        ArgumentOutOfRangeException.ThrowIfLessThan(SmtpPort, MinimumPortNumber);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(SmtpPort, MaximumPortNumber);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(SmtpTimeout, TimeSpan.Zero);
-        ArgumentOutOfRangeException.ThrowIfLessThan(VerificationCodeLength, VerificationCodeFormat.MinimumCodeLength);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(VerificationCodeLength, VerificationCodeFormat.MaximumCodeLength);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(VerificationCodeTimeToLive, TimeSpan.Zero);
-        ArgumentOutOfRangeException.ThrowIfLessThan(MaximumVerificationAttempts, 1);
-        ArgumentOutOfRangeException.ThrowIfLessThan(ResendCooldown, TimeSpan.Zero);
+        Verification.Validate();
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(SessionTimeToLive, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThan(PasswordHashIterations, PasswordHash.MinimumIterations);
-        ArgumentException.ThrowIfNullOrWhiteSpace(StoragePath);
-
-        _ = EmailAddress.Parse(SenderAddress.Value);
         return this;
+    }
+
+    public AuthConfiguration Validate()
+    {
+        Smtp.Validate();
+        ArgumentException.ThrowIfNullOrWhiteSpace(StoragePath);
+        return ValidateAuthentication();
     }
 
     private static string ReadStringOrDefault(

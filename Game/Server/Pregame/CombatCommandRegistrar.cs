@@ -1,3 +1,4 @@
+using GameServer.Games.Pipeline;
 using System.Text.Json;
 using GameServer.Auth.Pregame;
 using GameServer.Combat;
@@ -25,20 +26,20 @@ public static class CombatCommandRegistrar
         ArgumentNullException.ThrowIfNull(configuration);
         ArgumentNullException.ThrowIfNull(onMatchCompleted);
 
-        deserializer.RegisterCommandFactory(
-            CombatCommandNames.Rotate,
+        deserializer.RegisterPlayerAction(
+            CombatCommandNames.Rotate, new OwnedItemAccess(),
             (arguments, targetGame) => BuildRotateCommand(arguments, targetGame, configuration));
-        deserializer.RegisterCommandFactory(
-            CombatCommandNames.Accelerate,
+        deserializer.RegisterPlayerAction(
+            CombatCommandNames.Accelerate, new OwnedItemAccess(),
             (arguments, targetGame) => BuildAccelerateCommand(arguments, targetGame, configuration));
-        deserializer.RegisterCommandFactory(
-            CombatCommandNames.Brake,
+        deserializer.RegisterPlayerAction(
+            CombatCommandNames.Brake, new OwnedItemAccess(),
             (arguments, targetGame) => BuildBrakeCommand(arguments, targetGame, configuration));
-        deserializer.RegisterCommandFactory(
-            CombatCommandNames.Stop,
+        deserializer.RegisterPlayerAction(
+            CombatCommandNames.Stop, new OwnedItemAccess(),
             (arguments, targetGame) => new StopShipCommand(targetGame.Scope, ReadRequiredItemId(arguments)));
-        deserializer.RegisterCommandFactory(
-            CombatCommandNames.Fire,
+        deserializer.RegisterPlayerAction(
+            CombatCommandNames.Fire, new OwnedItemAccess(),
             (arguments, targetGame) => new FireTorpedoCommand(targetGame.Scope, ReadRequiredItemId(arguments), configuration));
         deserializer.RegisterCommandFactory(
             CombatCommandNames.ServerInitializeMatch,

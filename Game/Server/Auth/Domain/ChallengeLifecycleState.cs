@@ -1,11 +1,14 @@
 namespace GameServer.Auth.Domain;
 
-public enum ChallengeLifecycleStatus
+public readonly record struct ChallengeLifecycleStatus(string Value)
 {
-    Pending = 0,
-    Verified = 1,
-    Exhausted = 2,
-    Expired = 3
+    public static ChallengeLifecycleStatus Pending => new(nameof(Pending));
+    public static ChallengeLifecycleStatus Verified => new(nameof(Verified));
+    public static ChallengeLifecycleStatus Exhausted => new(nameof(Exhausted));
+    public static ChallengeLifecycleStatus Expired => new(nameof(Expired));
+    public static ChallengeLifecycleStatus Delivering => new(nameof(Delivering));
+
+    public override string ToString() => Value;
 }
 
 public interface IChallengeLifecycleState
@@ -15,6 +18,19 @@ public interface IChallengeLifecycleState
     AuthResult<IChallengeLifecycleState> MarkVerified();
     AuthResult<IChallengeLifecycleState> MarkExhausted();
     AuthResult<IChallengeLifecycleState> MarkExpired();
+}
+
+public sealed class DeliveringChallengeState : IChallengeLifecycleState
+{
+    public ChallengeLifecycleStatus Status => ChallengeLifecycleStatus.Delivering;
+
+    public AuthResult<IChallengeLifecycleState> EnsureCanVerify() =>
+        AuthResult<IChallengeLifecycleState>.Fail(AuthErrorCode.ChallengeNotFound, "Verification is not available.");
+
+    public AuthResult<IChallengeLifecycleState> MarkVerified() => EnsureCanVerify();
+    public AuthResult<IChallengeLifecycleState> MarkExhausted() => EnsureCanVerify();
+    public AuthResult<IChallengeLifecycleState> MarkExpired() =>
+        AuthResult<IChallengeLifecycleState>.Success(new ExpiredChallengeState());
 }
 
 public sealed class PendingChallengeState : IChallengeLifecycleState

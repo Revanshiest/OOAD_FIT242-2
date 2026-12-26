@@ -9,7 +9,8 @@ public sealed class SessionManagementService(
     ILobbyEntryRepository lobbyEntryRepository,
     ISecretHasher secretHasher,
     IAuthDomainEventPublisher eventPublisher,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    IAuthTransaction transactions)
 {
     private const int MaximumConcurrencyRetries = 8;
 
@@ -36,8 +37,13 @@ public sealed class SessionManagementService(
     {
         ArgumentNullException.ThrowIfNull(command);
 
-        return FindMatchingSession(command.RawAccessToken)
-            .Bind(session => RevokeWithRetry(session, MaximumConcurrencyRetries));
+        return transactions.Execute(() => FindMatchingSession(command.RawAccessToken)
+            .Bind(session => RevokeWithRetry(session, MaximumConcurrencyRetries)))
+            .Map(session =>
+            {
+                _eventPublisher.Publish(new PlayerSessionRevokedEvent(session.SessionId, session.PlayerId, _timeProvider.GetUtcNow()));
+                return new AuthUnit();
+            });
     }
 
     public AuthResult<LobbyStatusResult> GetLobbyStatus(string rawAccessToken) =>
@@ -80,7 +86,7 @@ public sealed class SessionManagementService(
         DateTimeOffset currentUtc) =>
         session.ValidateActiveAt(currentUtc);
 
-    private AuthResult<AuthUnit> RevokeWithRetry(PlayerSession session, int remainingRetries)
+    private AuthResult<PlayerSession> RevokeWithRetry(PlayerSession session, int remainingRetries)
     {
         PlayerSession revokedSession = session.Revoke();
         bool updatedAtomically = _sessionRepository.TryUpdate(session, revokedSession);
@@ -90,21 +96,16 @@ public sealed class SessionManagementService(
             : RetryRevoke(session.SessionId, remainingRetries);
     }
 
-    private AuthResult<AuthUnit> RetryRevoke(SessionId sessionId, int remainingRetries) =>
+    private AuthResult<PlayerSession> RetryRevoke(SessionId sessionId, int remainingRetries) =>
         remainingRetries > 1
             ? _sessionRepository.FindBySessionId(sessionId).Match(
                 refreshedSession => RevokeWithRetry(refreshedSession, remainingRetries - 1),
-                () => AuthResult<AuthUnit>.Fail(AuthErrorCode.SessionNotFound, "Player session was not found."))
-            : AuthResult<AuthUnit>.Fail(AuthErrorCode.SessionRevoked, "Player session state changed concurrently.");
+                () => AuthResult<PlayerSession>.Fail(AuthErrorCode.SessionNotFound, "Player session was not found."))
+            : AuthResult<PlayerSession>.Fail(AuthErrorCode.SessionRevoked, "Player session state changed concurrently.");
 
-    private AuthResult<AuthUnit> CompleteRevocation(PlayerSession revokedSession)
+    private AuthResult<PlayerSession> CompleteRevocation(PlayerSession revokedSession)
     {
         _lobbyEntryRepository.RemoveBySessionId(revokedSession.SessionId);
-        _eventPublisher.Publish(
-            new PlayerSessionRevokedEvent(
-                revokedSession.SessionId,
-                revokedSession.PlayerId,
-                _timeProvider.GetUtcNow()));
-        return AuthResult<AuthUnit>.Success(new AuthUnit());
+        return AuthResult<PlayerSession>.Success(revokedSession);
     }
 }

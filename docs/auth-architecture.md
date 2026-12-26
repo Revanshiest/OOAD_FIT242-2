@@ -6,9 +6,9 @@
 
 | Слой | Путь | Пространство имен | Ответственность |
 |------|------|-------------------|-----------------|
-| Домен | `Game/Server/Auth/Domain` | `GameServer.Auth.Domain` | Объекты-значения (`PlayerId`, `EmailAddress`, `PlayerPassword`, `PasswordHash`, `SessionId`, `VerificationChallengeId`), `Option<T>`, `AuthResult<T>`, конечные автоматы состояний, спецификации, доменные события и `AuthConfiguration` |
+| Домен | `Game/Server/Auth/Domain` | `GameServer.Auth.Domain` | Объекты-значения (`PlayerId`, `EmailAddress`, `PlayerPassword`, `PasswordHash`, `SessionId`, `VerificationChallengeId`), `Option<T>`, `AuthResult<T>`, конечные автоматы состояний, спецификации, доменные события и `VerificationSettings` |
 | Порты | `Game/Server/Auth/Ports` | `GameServer.Auth.Ports` | Контракты репозиториев, SMTP-шлюза, генератора секретов, хэшера паролей (`IPasswordHasher`), хэшера OTP/токенов и шины доменных событий |
-| Приложение | `Game/Server/Auth/Application` | `GameServer.Auth.Application` | Команды, обработчики регистрации (OTP), входа (ник или email + пароль), подтверждения email, политика `EnterLobbyOnAuthPolicy`, управление сессиями, форматирование письма |
+| Приложение | `Game/Server/Auth/Application` | `GameServer.Auth.Application` | Команды, обработчики регистрации (OTP), входа (ник или email + пароль), подтверждения email, выдача доступа через `SessionAdmission`, управление сессиями, форматирование письма |
 | Инфраструктура | `Game/Server/Auth/Infrastructure` | `GameServer.Auth.Infrastructure` | `CryptographicSecretGenerator`, `Sha256ContextSecretHasher`, `Pbkdf2PasswordHasher`, in-memory и SQLite-репозитории (`Infrastructure/Sqlite`, встроенный DDL `SqliteAuthSchema.sql`), `MailpitSmtpVerificationCodeMailGateway`, `AuthModuleFactory` |
 | Предыгра (контракты) | `Game/Server/Auth/Pregame` | `GameServer.Auth.Pregame` | `AuthenticatedPlayerContext`, команды, события, `RuleSelectionReadModel`, порты расширения и `SessionValidatedPregameEntryGateway` |
 | Транспорт | `Game/Server/Endpoint` | `GameServer.Endpoint` | `SessionTokenAuthenticator`, `CompositeAuthenticator`, `AuthHttpRoutes`, `AuthHttpRouteHandler`, адаптер в `HttpListenerEndpointAdapter` |
@@ -24,9 +24,9 @@
 1. Команда `CreateAccountCommand(playerId, email, password)`.
 2. Проверка уникальности `PlayerId` и `EmailAddress`, проверка cooldown повторной отправки OTP.
 3. Хэширование пароля через `Pbkdf2PasswordHasher` (`PBKDF2-SHA256`, соль `16` байт, по умолчанию `600000` итераций). Открытый пароль не сохраняется.
-4. Генерация одноразового кода через `RandomNumberGenerator`, отправка на `email` через `IVerificationCodeMailGateway`. При ошибке или таймауте SMTP заявка не сохраняется и аккаунт не создается.
-5. Сохранение `VerificationChallenge` с `CodeHash` (SHA-256, привязанным к `otp-v1|challengeId|playerId|code`) и `PendingPasswordHash`.
-6. Команда `ConfirmVerificationCodeCommand(challengeId, code)`: проверка состояния, TTL и хэша (`CryptographicOperations.FixedTimeEquals`), атомарный переход в `Verified`, создание активного `PlayerAccount` с `PasswordHash` и публикация `PlayerAuthenticatedOnRegistrationEvent` («игрок прошел аут.»).
+4. В транзакции резервируется попытка со статусом `Delivering`. Сохраняются только хэши кода и пароля. Повторный запрос учитывает уже начатую отправку.
+5. Внешняя доставка выполняется после фиксации. Подтверждённая отправка переводит попытку в `Pending`. При явном отказе резерв снимается. При прерывании с неопределённым результатом попытка недоступна для подтверждения, повтор разрешается по истечении интервала.
+6. При подтверждении проверяются срок, число попыток и код. Изменение состояния, создание аккаунта, сессия и вход в лобби используют одну транзакцию.
 
 Ветка входа (никнейм или email + пароль, без письма):
 1. Команда `LoginAccountCommand(identifier, password)`.
@@ -34,10 +34,7 @@
 3. Проверка пароля через `Pbkdf2PasswordHasher.Verify` (`CryptographicOperations.FixedTimeEquals`). При отсутствии аккаунта выполняется фиктивная проверка (`VerifyAgainstDummy`) и возвращается единый код `InvalidCredentials`.
 4. При успешной проверке публикуется `PlayerAuthorizedOnLoginEvent` («игрок прошел авт.»).
 
-Политика перехода в лобби:
-- `EnterLobbyOnAuthPolicy` подписана на оба события (`PlayerAuthenticatedOnRegistrationEvent` и `PlayerAuthorizedOnLoginEvent`).
-- При получении любого события политика автоматически запускает `EnterLobbyCommand` («пустить в лобби»).
-- `EnterLobbyCommandHandler` выпускает `IssuedPlayerSession` с `PlayerId` (`id = ник`), `SessionId`, временем выпуска и истечения, сохраняет только хэш токена (`session-v1|accessToken`), записывает `LobbyEntry` и публикует `PlayerEnteredLobbyEvent` («запуск игрока в лобби»).
+Проверка личности возвращает `VerifiedIdentity`. Выдача сессии не требует пароля или почтового адреса. Результат `SessionAdmission` возвращается вызвавшему запросу напрямую. После фиксации вызываются наблюдатели события проверки и входа в лобби. Падение наблюдателя не отменяет завершённую операцию.
 
 ## 3. Контракты контура «предыгра»
 
@@ -138,6 +135,5 @@ curl.exe -s http://127.0.0.1:8025/api/v1/messages
 
 - `MailpitSmtpVerificationCodeMailGateway` использует стандартный `System.Net.Mail.SmtpClient` с блоком `try/catch` для преобразования сетевых сбоев и таймаутов в типизированные значения `AuthErrorCode` без утечки внутренних деталей.
 - `AuthHttpRouteHandler.ParseJsonObject` использует `try/catch (JsonException)` на транспортной границе разбора недоверенного JSON.
-- In-memory репозитории используют потокобезопасный `ConcurrentDictionary` как внутренний примитив хранения с неизменяемыми записями и атомарным `TryUpdate`; во внешнем API возвращаются только неизменяемые типы и `Option<T>`.
-- `HttpListenerEndpointAdapter` сохраняет существующий императивный цикл чтения потока `ReadBoundedRequestBody` с ограничением размера тела для минимизации аллокаций на транспортной границе.
-- Конструкторы DI-сервисов принимают более 3 инфраструктурных зависимостей в пределах исключения F1.
+- Репозитории в памяти используют общий неизменяемый снимок данных и синхронизированную границу транзакции. При исключении восстанавливается предыдущий снимок.
+- SMTP и SQLite получают собственные параметры при выборе адаптера. Настройки окружения относятся к инфраструктуре.

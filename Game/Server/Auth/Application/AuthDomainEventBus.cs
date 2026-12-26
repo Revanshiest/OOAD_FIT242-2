@@ -46,12 +46,7 @@ public sealed class AuthDomainEventBus : IAuthDomainEventPublisher
                 ? handlers
                 : ImmutableArray<Action<IAuthDomainEvent>>.Empty;
 
-        _ = registeredHandlers.Aggregate(
-            domainEvent,
-            (currentEvent, handler) =>
-            {
-                handler(currentEvent);
-                return currentEvent;
-            });
+        var observers = Delegate.Combine(registeredHandlers.ToArray()) as Action<IAuthDomainEvent>;
+        global::Game.OperationFailures.Notify(observers, observer => observer(domainEvent));
     }
 }

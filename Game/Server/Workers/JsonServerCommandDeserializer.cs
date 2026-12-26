@@ -5,7 +5,6 @@ namespace GameServer.Workers;
 
 using Game;
 using GameServer.Auth.Domain;
-using GameServer.Combat;
 using global::Game.IoC;
 using GameServer.Games.Pipeline;
 using GameServer.Messaging;
@@ -22,7 +21,7 @@ public sealed class JsonServerCommandDeserializer : IServerCommandDeserializer
     public const int MaxSpeedMagnitude = 10000;
 
     private readonly ConcurrentDictionary<string, Func<JsonElement, Game, ICommand>> _commandFactories;
-    private readonly TimeProvider _timeProvider;
+    public CommandPermissions Permissions { get; } = new();
 
     public JsonServerCommandDeserializer()
         : this(TimeProvider.System, null)
@@ -40,18 +39,22 @@ public sealed class JsonServerCommandDeserializer : IServerCommandDeserializer
     {
         ArgumentNullException.ThrowIfNull(timeProvider);
 
-        _timeProvider = timeProvider;
-        _commandFactories = new ConcurrentDictionary<string, Func<JsonElement, Game, ICommand>>
+        var defaults = new Dictionary<string, Func<JsonElement, Game, ICommand>>
         {
             [ServerCommandNames.CreateItem] = BuildCreateItemCommand,
             [ServerCommandNames.Move] = BuildMoveItemCommand,
-            [ServerCommandNames.Suspend] = (_, targetGame) => new SuspendGameCommand(targetGame, _timeProvider)
+            [ServerCommandNames.Suspend] = (_, targetGame) => new SuspendGameCommand(targetGame, timeProvider)
         };
+        _commandFactories = new(customFactories?.UnionBy(defaults, pair => pair.Key) ?? defaults);
+    }
 
-        foreach (var customFactory in customFactories ?? Enumerable.Empty<KeyValuePair<string, Func<JsonElement, Game, ICommand>>>())
-        {
-            _commandFactories[customFactory.Key] = customFactory.Value;
-        }
+    public void RegisterPlayerAction(string name, ICommandAccess access, Func<JsonElement, Game, ICommand> factory)
+    {
+        ArgumentNullException.ThrowIfNull(access);
+        ArgumentNullException.ThrowIfNull(factory);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        Permissions.Register(name, access);
+        RegisterCommandFactory(name, factory);
     }
 
     public void RegisterCommandFactory(string commandName, Func<JsonElement, Game, ICommand> factory)
@@ -75,32 +78,20 @@ public sealed class JsonServerCommandDeserializer : IServerCommandDeserializer
             throw new ArgumentException("Command arguments must be a JSON object.", nameof(message));
         }
 
-        if (!string.IsNullOrWhiteSpace(message.AuthenticatedPlayerId))
-        {
-            if (string.Equals(message.CommandName, ServerCommandNames.CreateItem, StringComparison.Ordinal))
-            {
-                return BuildOwnedCreateItemCommand(arguments, targetGame, message.AuthenticatedPlayerId);
-            }
+        var factory = _commandFactories.GetValueOrDefault(message.CommandName);
+        ICommand Create(JsonElement data) => factory is null
+            ? ResolveFallbackCommand(message, targetGame, data)
+            : factory(data, targetGame);
 
-            if (string.Equals(message.CommandName, ServerCommandNames.Move, StringComparison.Ordinal))
-            {
-                return BuildOwnedMoveItemCommand(arguments, targetGame, message.AuthenticatedPlayerId);
-            }
+        if (string.IsNullOrWhiteSpace(message.AuthenticatedPlayerId))
+        {
+            return Create(arguments.Clone());
         }
 
-        var factory = _commandFactories.GetValueOrDefault(message.CommandName);
-        ICommand command = factory != null
-            ? factory(arguments.Clone(), targetGame)
-            : ResolveFallbackCommand(message, targetGame, arguments.Clone());
-
-        return !string.IsNullOrWhiteSpace(message.AuthenticatedPlayerId)
-            && CombatCommandNames.OwnedShipCommands.Contains(message.CommandName)
-                ? new AuthorizedGameItemCommand(
-                    targetGame.Scope,
-                    ReadRequiredString(arguments, ItemIdArgumentName),
-                    PlayerId.Parse(message.AuthenticatedPlayerId),
-                    command)
-                : command;
+        var policy = Permissions.Find(message.CommandName)
+            ?? throw new UnauthorizedAccessException("No player permission registered for this action.");
+        var action = new PlayerAction(PlayerId.Parse(message.AuthenticatedPlayerId), arguments.Clone());
+        return policy.Bind(action, targetGame.Scope, Create);
     }
 
     private static ICommand ResolveFallbackCommand(InboundMessage message, Game targetGame, JsonElement arguments)
@@ -135,32 +126,9 @@ public sealed class JsonServerCommandDeserializer : IServerCommandDeserializer
             ?? new CreateGameItemPipeline(targetGame.Scope, specification).Build();
     }
 
-    private static ICommand BuildOwnedCreateItemCommand(JsonElement arguments, Game targetGame, string actorPlayerId)
-    {
-        string resolvedOwner = GameItemOwnershipPolicy.ResolveCreationOwner(
-            actorPlayerId,
-            ReadOptionalString(arguments, OwnerArgumentName));
-        var specification = new GameItemCreationSpecification(
-            ReadRequiredString(arguments, ItemIdArgumentName),
-            ReadRequiredString(arguments, TypeArgumentName),
-            ReadClampedVector(arguments.GetProperty(PositionArgumentName), MaxCoordinateMagnitude),
-            ReadClampedVector(arguments.GetProperty(SpeedArgumentName), MaxSpeedMagnitude),
-            resolvedOwner);
-
-        return OptionalIocDependency.Resolve<ICommand>("Games.CreateItem", targetGame.Scope, specification)
-            ?? new CreateGameItemPipeline(targetGame.Scope, specification).Build();
-    }
-
     private static ICommand BuildMoveItemCommand(JsonElement arguments, Game targetGame)
     {
         return new MoveGameItemCommand(targetGame.Scope, ReadRequiredString(arguments, ItemIdArgumentName));
-    }
-
-    private static ICommand BuildOwnedMoveItemCommand(JsonElement arguments, Game targetGame, string actorPlayerId)
-    {
-        string itemId = ReadRequiredString(arguments, ItemIdArgumentName);
-        var moveCommand = new MoveGameItemCommand(targetGame.Scope, itemId);
-        return new AuthorizedGameItemCommand(targetGame.Scope, itemId, PlayerId.Parse(actorPlayerId), moveCommand);
     }
 
     private static string? ReadOptionalString(JsonElement element, string propertyName) =>

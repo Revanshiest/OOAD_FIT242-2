@@ -94,7 +94,7 @@ public static class Program
         ]);
 
         SessionTokenAuthenticator sessionAuthenticator = new(authModule.SessionService);
-        GameItemOwnershipAdmissionRule ownershipRule = new(matchCreationPort.TryGetGameScopeById);
+        GameItemOwnershipAdmissionRule ownershipRule = new(matchCreationPort.TryGetGameScopeById, commandDeserializer.Permissions);
         Endpoint endpoint = new(
             sessionAuthenticator,
             new InboundMessageParser(),

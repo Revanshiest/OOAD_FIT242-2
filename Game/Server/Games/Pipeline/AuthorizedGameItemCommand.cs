@@ -27,6 +27,8 @@ public sealed class AuthorizedGameItemCommand : ICommand
 
     public PlayerId ActorPlayerId => _actorPlayerId;
 
+    internal ICommand Action => _innerCommand;
+
     public void Execute()
     {
         IReadOnlyGameItem targetItem = _scope.GetItem(_itemId);

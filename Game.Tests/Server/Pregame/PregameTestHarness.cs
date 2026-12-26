@@ -91,7 +91,7 @@ public sealed class PregameTestHarness : IDisposable
             TickCoordinator.HandleMatchCompleted);
 
         SessionAuthenticator = new SessionTokenAuthenticator(AuthModule.SessionService);
-        OwnershipRule = new GameItemOwnershipAdmissionRule(MatchCreationPort.TryGetGameScopeById);
+        OwnershipRule = new GameItemOwnershipAdmissionRule(MatchCreationPort.TryGetGameScopeById, CommandDeserializer.Permissions);
         Endpoint = new Endpoint(
             SessionAuthenticator,
             new InboundMessageParser(),

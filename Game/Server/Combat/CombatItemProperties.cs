@@ -1,5 +1,3 @@
-using System.Collections.Frozen;
-
 namespace GameServer.Combat;
 
 public static class CombatItemProperties
@@ -53,8 +51,4 @@ public static class CombatCommandNames
     public const string ServerInitializeMatch = "Server.Match.Initialize";
     public const string ServerAdvanceTick = "Server.Match.Tick";
     public const string ServerForfeitMatch = "Server.Match.Forfeit";
-
-    public static readonly FrozenSet<string> OwnedShipCommands =
-        new[] { Rotate, Accelerate, Brake, Stop, Fire }
-            .ToFrozenSet(StringComparer.Ordinal);
 }

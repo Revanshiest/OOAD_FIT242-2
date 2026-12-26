@@ -1,16 +1,18 @@
 using System.Reflection;
+using GameServer.Auth.Ports;
 using GameServer.Auth.Domain;
 using Microsoft.Data.Sqlite;
 
 namespace GameServer.Auth.Infrastructure.Sqlite;
 
-public sealed class SqliteAuthDatabase
+public sealed class SqliteAuthDatabase : IAuthTransaction
 {
     private const string SchemaResourceName = "Game.Server.Auth.Infrastructure.Sqlite.SqliteAuthSchema.sql";
     private const string TimestampFormat = "O";
 
     private readonly string _connectionString;
     private readonly object _writeGate = new();
+    private SqliteTransaction? _transaction;
 
     public SqliteAuthDatabase(string storageFilePath)
     {
@@ -39,14 +41,7 @@ public sealed class SqliteAuthDatabase
         ArgumentException.ThrowIfNullOrWhiteSpace(commandText);
         ArgumentNullException.ThrowIfNull(bindParameters);
 
-        lock (_writeGate)
-        {
-            using SqliteConnection connection = OpenConnection();
-            using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = commandText;
-            bindParameters(command.Parameters);
-            return command.ExecuteNonQuery();
-        }
+        return WithCommand(commandText, bindParameters, command => command.ExecuteNonQuery());
     }
 
     public Option<TResult> QueryFirstOrNone<TResult>(
@@ -57,16 +52,50 @@ public sealed class SqliteAuthDatabase
         ArgumentException.ThrowIfNullOrWhiteSpace(commandText);
         ArgumentNullException.ThrowIfNull(bindParameters);
         ArgumentNullException.ThrowIfNull(mapRow);
+        return WithCommand(commandText, bindParameters, command =>
+        {
+            using var reader = command.ExecuteReader();
+            return reader.Read() ? Option<TResult>.Some(mapRow(reader)) : Option<TResult>.None;
+        });
+    }
 
-        using SqliteConnection connection = OpenConnection();
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = commandText;
-        bindParameters(command.Parameters);
+    private TResult WithCommand<TResult>(string sql, Action<SqliteParameterCollection> bind, Func<SqliteCommand, TResult> execute)
+    {
+        lock (_writeGate)
+        {
+            using var owned = _transaction is null ? OpenConnection() : null;
+            using var command = (_transaction?.Connection ?? owned!).CreateCommand();
+            command.Transaction = _transaction;
+            command.CommandText = sql;
+            bind(command.Parameters);
+            return execute(command);
+        }
+    }
 
-        using SqliteDataReader reader = command.ExecuteReader();
-        return reader.Read()
-            ? Option<TResult>.Some(mapRow(reader))
-            : Option<TResult>.None;
+    public TResult Execute<TResult>(Func<TResult> operation)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        lock (_writeGate)
+        {
+            if (_transaction is not null)
+            {
+                return operation();
+            }
+
+            using var connection = OpenConnection();
+            using var transaction = connection.BeginTransaction();
+            _transaction = transaction;
+            try
+            {
+                TResult result = operation();
+                transaction.Commit();
+                return result;
+            }
+            finally
+            {
+                _transaction = null;
+            }
+        }
     }
 
     public static string FormatTimestamp(DateTimeOffset timestamp) =>
@@ -78,11 +107,19 @@ public sealed class SqliteAuthDatabase
     private SqliteConnection OpenConnection()
     {
         SqliteConnection connection = new(_connectionString);
-        connection.Open();
-        using SqliteCommand pragmaCommand = connection.CreateCommand();
-        pragmaCommand.CommandText = "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;";
-        _ = pragmaCommand.ExecuteNonQuery();
-        return connection;
+        try
+        {
+            connection.Open();
+            using SqliteCommand pragma = connection.CreateCommand();
+            pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;";
+            pragma.ExecuteNonQuery();
+            return connection;
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
     }
 
     private void InitializeSchema()

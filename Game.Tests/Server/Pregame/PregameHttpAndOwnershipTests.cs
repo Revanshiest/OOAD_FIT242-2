@@ -247,7 +247,7 @@ public sealed class PregameHttpAndOwnershipTests
             harness.AuthModule.PregameEntryGateway,
             harness.WorkerPool,
             harness.PrimaryRouter,
-            harness.CommandDeserializer,
+            new GameServer.Workers.JsonServerCommandDeserializer(harness.TimeProvider),
             harness.Configuration,
             harness.EventBus,
             harness.TimeProvider).Execute();

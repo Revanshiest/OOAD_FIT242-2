@@ -1,43 +1,46 @@
-using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using GameServer.Auth.Domain;
 using GameServer.Auth.Ports;
+using static GameServer.Auth.Infrastructure.MemoryAuthDatabase;
 
 namespace GameServer.Auth.Infrastructure;
 
 public sealed class InMemoryPlayerSessionRepository : IPlayerSessionRepository
 {
-    private readonly ConcurrentDictionary<SessionId, PlayerSession> _sessionsById = new();
-    private readonly ConcurrentDictionary<string, SessionId> _sessionIdsByTokenHashKey = new(StringComparer.Ordinal);
+    private readonly MemoryAuthDatabase _database;
+
+    public InMemoryPlayerSessionRepository() : this(new MemoryAuthDatabase())
+    {
+    }
+
+    internal InMemoryPlayerSessionRepository(MemoryAuthDatabase database) => _database = database;
 
     public void Save(PlayerSession session)
     {
         ArgumentNullException.ThrowIfNull(session);
-
-        _sessionsById[session.SessionId] = session;
-        _sessionIdsByTokenHashKey[ConvertToKey(session.TokenHash)] = session.SessionId;
+        _database.Write(data => data with
+        {
+            Sessions = data.Sessions.Add(session.SessionId, session),
+            Tokens = data.Tokens.Add(Convert.ToHexString(session.TokenHash.AsSpan()), session.SessionId)
+        });
     }
 
     public Option<PlayerSession> FindBySessionId(SessionId sessionId) =>
-        _sessionsById.TryGetValue(sessionId, out PlayerSession? session)
-            ? Option<PlayerSession>.Some(session)
-            : Option<PlayerSession>.None;
+        _database.Read(data => Optional(data.Sessions.GetValueOrDefault(sessionId)));
 
     public Option<PlayerSession> FindByTokenHash(ImmutableArray<byte> tokenHash) =>
-        tokenHash.IsDefaultOrEmpty
-            ? Option<PlayerSession>.None
-            : _sessionIdsByTokenHashKey.TryGetValue(ConvertToKey(tokenHash), out SessionId sessionId)
-                ? FindBySessionId(sessionId)
-                : Option<PlayerSession>.None;
+        _database.Read(data => data.Tokens.TryGetValue(Convert.ToHexString(tokenHash.AsSpan()), out var sessionId)
+            ? Optional(data.Sessions.GetValueOrDefault(sessionId)) : Option<PlayerSession>.None);
 
     public bool TryUpdate(PlayerSession expectedCurrent, PlayerSession updatedSession)
     {
         ArgumentNullException.ThrowIfNull(expectedCurrent);
         ArgumentNullException.ThrowIfNull(updatedSession);
-
-        return _sessionsById.TryUpdate(expectedCurrent.SessionId, updatedSession, expectedCurrent);
+        return expectedCurrent.HasSameIdentity(updatedSession)
+            && _database.TryWrite(data => data.Sessions.TryGetValue(expectedCurrent.SessionId, out var stored)
+                && stored.HasSameIdentity(expectedCurrent)
+                && stored.ExpiresAtUtc == expectedCurrent.ExpiresAtUtc
+                && stored.LifecycleState.Status == expectedCurrent.LifecycleState.Status,
+                data => data with { Sessions = data.Sessions.SetItem(updatedSession.SessionId, updatedSession) });
     }
-
-    private static string ConvertToKey(ImmutableArray<byte> tokenHash) =>
-        Convert.ToHexStringLower(tokenHash.AsSpan());
 }

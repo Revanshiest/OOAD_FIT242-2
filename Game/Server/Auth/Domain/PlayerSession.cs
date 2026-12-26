@@ -39,6 +39,10 @@ public sealed record PlayerSession
     public DateTimeOffset ExpiresAtUtc { get; init; }
     public ISessionLifecycleState LifecycleState { get; init; }
 
+    public bool HasSameIdentity(PlayerSession other) =>
+        SessionId == other.SessionId && PlayerId == other.PlayerId &&
+        IssuedAtUtc == other.IssuedAtUtc && TokenHash.AsSpan().SequenceEqual(other.TokenHash.AsSpan());
+
     public bool IsExpiredAt(DateTimeOffset currentUtc) => currentUtc > ExpiresAtUtc;
 
     public AuthResult<PlayerSession> ValidateActiveAt(DateTimeOffset currentUtc) =>

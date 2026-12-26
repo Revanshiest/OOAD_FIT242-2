@@ -1,9 +1,11 @@
 namespace GameServer.Auth.Domain;
 
-public enum AccountLifecycleStatus
+public readonly record struct AccountLifecycleStatus(string Value)
 {
-    PendingVerification = 0,
-    Active = 1
+    public static AccountLifecycleStatus PendingVerification => new(nameof(PendingVerification));
+    public static AccountLifecycleStatus Active => new(nameof(Active));
+
+    public override string ToString() => Value;
 }
 
 public interface IAccountLifecycleState

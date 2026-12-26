@@ -11,8 +11,7 @@ public sealed class EnterLobbyCommandHandler(
     ILobbyEntryRepository lobbyEntryRepository,
     ISecureSecretGenerator secretGenerator,
     ISecretHasher secretHasher,
-    IAuthDomainEventPublisher eventPublisher,
-    AuthConfiguration configuration)
+    TimeSpan sessionTimeToLive)
 {
     private readonly IPlayerSessionRepository _sessionRepository =
         sessionRepository ?? throw new ArgumentNullException(nameof(sessionRepository));
@@ -22,10 +21,6 @@ public sealed class EnterLobbyCommandHandler(
         secretGenerator ?? throw new ArgumentNullException(nameof(secretGenerator));
     private readonly ISecretHasher _secretHasher =
         secretHasher ?? throw new ArgumentNullException(nameof(secretHasher));
-    private readonly IAuthDomainEventPublisher _eventPublisher =
-        eventPublisher ?? throw new ArgumentNullException(nameof(eventPublisher));
-    private readonly AuthConfiguration _configuration =
-        (configuration ?? throw new ArgumentNullException(nameof(configuration))).Validate();
 
     public LobbyAdmissionResult Handle(EnterLobbyCommand command)
     {
@@ -35,7 +30,7 @@ public sealed class EnterLobbyCommandHandler(
         string accessToken = _secretGenerator.GenerateSessionToken();
         ImmutableArray<byte> tokenHash = _secretHasher.HashSessionToken(accessToken);
         DateTimeOffset issuedAtUtc = command.OccurredAtUtc;
-        DateTimeOffset expiresAtUtc = issuedAtUtc + _configuration.SessionTimeToLive;
+        DateTimeOffset expiresAtUtc = issuedAtUtc + sessionTimeToLive;
 
         PlayerSession session = new(
             sessionId,
@@ -53,7 +48,6 @@ public sealed class EnterLobbyCommandHandler(
             expiresAtUtc);
         _lobbyEntryRepository.Save(lobbyEntry);
 
-        _eventPublisher.Publish(new PlayerEnteredLobbyEvent(lobbyEntry, issuedAtUtc));
 
         IssuedPlayerSession issuedSession = new(
             sessionId,
