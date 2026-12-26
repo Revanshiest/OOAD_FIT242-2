@@ -51,16 +51,17 @@ public sealed class PregameTestHarness : IDisposable
 
         RuleCatalog = new DefaultRuleCatalog(EventBus, TimeProvider);
         MatchRegistry = new MatchRegistry();
-        LaunchPolicy = new PairMatchLaunchRulePolicy();
-        BotController = new SimpleBotController();
-        MatchCreationPort = new WorkerPoolMatchCreationPort(
+        var mode = MatchMode.Duel();
+        LaunchPolicy = mode.Selection;
+        BotController = mode.Bots;
+        MatchCreationPort = new WorkerMatchLauncher(
             WorkerPool,
             PrimaryRouter,
             MatchRegistry,
             RuleCatalog,
             Configuration,
             EventBus,
-            TimeProvider);
+            TimeProvider, mode);
         MatchmakingPool = new MatchmakingPool(
             LaunchPolicy,
             MatchCreationPort,
@@ -68,7 +69,7 @@ public sealed class PregameTestHarness : IDisposable
             RuleCatalog,
             Configuration,
             EventBus,
-            TimeProvider);
+            TimeProvider, mode.Training);
         LobbyService = new PrivateLobbyService(
             MatchmakingPool,
             MatchCreationPort,
@@ -138,11 +139,11 @@ public sealed class PregameTestHarness : IDisposable
 
     public MatchRegistry MatchRegistry { get; }
 
-    public PairMatchLaunchRulePolicy LaunchPolicy { get; }
+    public IMatchLaunchRulePolicy LaunchPolicy { get; }
 
-    public SimpleBotController BotController { get; }
+    public IBotController BotController { get; }
 
-    public WorkerPoolMatchCreationPort MatchCreationPort { get; }
+    public WorkerMatchLauncher MatchCreationPort { get; }
 
     public MatchmakingPool MatchmakingPool { get; }
 

@@ -73,6 +73,7 @@ public sealed class InitializeMatchCommand(IScope scope, MatchInitializationPayl
         ship.SetProperty(CombatItemProperties.CooldownTicks, 0);
         ship.SetProperty(CombatItemProperties.Radius, shipSpec.Radius);
         ship.SetProperty(CombatItemProperties.Score, 0);
+        ship.SetProperty(CombatItemProperties.TeamId, shipSpec.TeamId);
         ship.SetProperty(CombatItemProperties.IsBot, shipSpec.IsBot);
         ship.SetProperty(CombatItemProperties.FiringFlashTicks, 0);
         ship.SetProperty(CombatItemProperties.HitFlashTicks, 0);

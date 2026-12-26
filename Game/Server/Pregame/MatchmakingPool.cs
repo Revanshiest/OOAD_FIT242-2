@@ -7,6 +7,7 @@ namespace GameServer.Pregame;
 
 public sealed class MatchmakingPool : IMatchmakingPoolPort
 {
+    private readonly Func<AuthenticatedPlayerContext, DateTimeOffset, TrainingRoster> _training;
     private readonly IMatchLaunchRulePolicy _launchRulePolicy;
     private readonly IMatchLauncher _matchCreationPort;
     private readonly MatchRegistry _matchRegistry;
@@ -26,8 +27,9 @@ public sealed class MatchmakingPool : IMatchmakingPoolPort
         DefaultRuleCatalog ruleCatalog,
         MatchmakingConfiguration configuration,
         AuthDomainEventBus eventBus,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider, Func<AuthenticatedPlayerContext, DateTimeOffset, TrainingRoster> training)
     {
+        _training = training;
         _launchRulePolicy = launchRulePolicy ?? throw new ArgumentNullException(nameof(launchRulePolicy));
         _matchCreationPort = matchCreationPort ?? throw new ArgumentNullException(nameof(matchCreationPort));
         _matchRegistry = matchRegistry ?? throw new ArgumentNullException(nameof(matchRegistry));
@@ -250,6 +252,9 @@ public sealed class MatchmakingPool : IMatchmakingPoolPort
             .ToImmutableArray();
     }
 
+    internal Option<EnterMatchCommand> SelectLineup(GameRuleSetId id, ImmutableArray<AuthenticatedPlayerContext> players) =>
+        _launchRulePolicy.Evaluate(id, players);
+
     private Option<EnterMatchCommand> SelectMatch(GameRuleSetId ruleSetId)
     {
         lock (_queueGate)
@@ -262,7 +267,7 @@ public sealed class MatchmakingPool : IMatchmakingPoolPort
             ImmutableArray<AuthenticatedPlayerContext> players = entries
                 .Select(entry => entry.Player)
                 .ToImmutableArray();
-            return _launchRulePolicy.Evaluate(ruleSetId, players);
+            return SelectLineup(ruleSetId, players);
         }
     }
 
@@ -276,16 +281,9 @@ public sealed class MatchmakingPool : IMatchmakingPoolPort
 
     private PregameResult<MatchRecord> LaunchBotMatch(AuthenticatedPlayerContext player, GameRuleSetId ruleSetId)
     {
-        string suffix = Guid.NewGuid().ToString("N")[..8];
-        PlayerId botPlayerId = PlayerId.Parse($"bot-{suffix}");
-        AuthenticatedPlayerContext botContext = new(
-            botPlayerId,
-            SessionId.New(),
-            _timeProvider.GetUtcNow().AddHours(1));
-        MatchId matchId = MatchId.New();
-        EnterMatchCommand command = new(matchId, [player, botContext], ruleSetId);
-
-        return _matchCreationPort.CreateAndLaunchMatch(command, [botPlayerId],
+        var roster = _training(player, _timeProvider.GetUtcNow());
+        EnterMatchCommand command = new(MatchId.New(), roster.Players, ruleSetId);
+        return _matchCreationPort.CreateAndLaunchMatch(command, roster.Bots,
             _ruleCatalog.BuildRuleSetForPlayer(ruleSetId, player.PlayerId)).Map(match =>
             {
                 ClearPlayerSearch(player.PlayerId);

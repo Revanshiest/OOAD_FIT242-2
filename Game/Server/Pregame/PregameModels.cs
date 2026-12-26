@@ -4,40 +4,53 @@ using GameServer.Auth.Pregame;
 
 namespace GameServer.Pregame;
 
-public enum MatchStatus
+public sealed record MatchStatus
 {
-    Active,
-    Completed,
-    Cancelled
+    private MatchStatus(string name, bool canAdvance) => (Name, CanAdvance) = (name, canAdvance);
+    public string Name { get; }
+    public bool CanAdvance { get; }
+    public static MatchStatus Active { get; } = new(nameof(Active), true);
+    public static MatchStatus Completed { get; } = new(nameof(Completed), false);
+    public static MatchStatus Cancelled { get; } = new(nameof(Cancelled), false);
+    public override string ToString() => Name;
 }
 
-public enum PrivateLobbyStatus
+public sealed record PrivateLobbyStatus
 {
-    Open,
-    Matched,
-    Closed,
-    Expired
+    private PrivateLobbyStatus(string name, PregameFailure? rejection = null) => (Name, Rejection) = (name, rejection);
+    public string Name { get; }
+    public PregameFailure? Rejection { get; }
+    public static PrivateLobbyStatus Open { get; } = new(nameof(Open));
+    public static PrivateLobbyStatus Matched { get; } = new(nameof(Matched),
+        new(PregameErrorCode.LobbyAlreadyMatched, "Lobby is already matched."));
+    public static PrivateLobbyStatus Closed { get; } = new(nameof(Closed),
+        new(PregameErrorCode.LobbyClosed, "Lobby is closed."));
+    public static PrivateLobbyStatus Expired { get; } = new(nameof(Expired),
+        new(PregameErrorCode.LobbyExpired, "Invitation has expired."));
+    public override string ToString() => Name;
 }
 
-public enum PregameErrorCode
+public readonly record struct PregameErrorCode(string Value)
 {
-    Unauthorized,
-    InvalidRuleSet,
-    InvalidRule,
-    RuleSetNotFound,
-    InvalidInviteCode,
-    PlayerAlreadyQueued,
-    PlayerNotQueued,
-    PlayerAlreadyInMatch,
-    LobbyNotFound,
-    LobbyExpired,
-    LobbyClosed,
-    LobbyAlreadyMatched,
-    CannotJoinOwnLobby,
-    NotLobbyOwner,
-    MatchNotFound,
-    NotMatchParticipant,
-    NoWorkersAvailable
+    public static PregameErrorCode Unauthorized => new(nameof(Unauthorized));
+    public static PregameErrorCode InvalidRuleSet => new(nameof(InvalidRuleSet));
+    public static PregameErrorCode InvalidRule => new(nameof(InvalidRule));
+    public static PregameErrorCode RuleSetNotFound => new(nameof(RuleSetNotFound));
+    public static PregameErrorCode InvalidInviteCode => new(nameof(InvalidInviteCode));
+    public static PregameErrorCode PlayerAlreadyQueued => new(nameof(PlayerAlreadyQueued));
+    public static PregameErrorCode PlayerNotQueued => new(nameof(PlayerNotQueued));
+    public static PregameErrorCode PlayerAlreadyInMatch => new(nameof(PlayerAlreadyInMatch));
+    public static PregameErrorCode LobbyNotFound => new(nameof(LobbyNotFound));
+    public static PregameErrorCode LobbyExpired => new(nameof(LobbyExpired));
+    public static PregameErrorCode LobbyClosed => new(nameof(LobbyClosed));
+    public static PregameErrorCode LobbyAlreadyMatched => new(nameof(LobbyAlreadyMatched));
+    public static PregameErrorCode CannotJoinOwnLobby => new(nameof(CannotJoinOwnLobby));
+    public static PregameErrorCode NotLobbyOwner => new(nameof(NotLobbyOwner));
+    public static PregameErrorCode MatchNotFound => new(nameof(MatchNotFound));
+    public static PregameErrorCode NotMatchParticipant => new(nameof(NotMatchParticipant));
+    public static PregameErrorCode NoWorkersAvailable => new(nameof(NoWorkersAvailable));
+
+    public override string ToString() => Value;
 }
 
 public sealed record PregameFailure(PregameErrorCode ErrorCode, string Message);
@@ -88,7 +101,7 @@ public sealed record PregameResult<TValue>
     }
 }
 
-public sealed record MatchParticipant(PlayerId PlayerId, string ShipId, bool IsBot);
+public sealed record MatchParticipant(PlayerId PlayerId, string ShipId, bool IsBot, string TeamId = "");
 
 public sealed record MatchRecord(
     MatchId MatchId,
@@ -146,11 +159,12 @@ public sealed record PrivateLobby(
     MatchId? MatchId = null,
     ImmutableArray<GameRuleDefinition> ApprovedRules = default)
 {
+    public ImmutableArray<AuthenticatedPlayerContext> Guests { get; init; } = [];
     public ImmutableArray<GameRuleDefinition> EffectiveApprovedRules =>
         ApprovedRules.IsDefault ? [] : ApprovedRules;
 }
 
-public sealed record PrivateLobbyJoinResult(PrivateLobby Lobby, MatchRecord Match);
+public sealed record PrivateLobbyJoinResult(PrivateLobby Lobby, MatchRecord? Match);
 
 public sealed record MatchmakingConfiguration(
     TimeSpan BotFallbackTimeout,

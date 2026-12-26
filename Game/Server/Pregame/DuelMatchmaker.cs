@@ -4,7 +4,7 @@ using GameServer.Auth.Pregame;
 
 namespace GameServer.Pregame;
 
-public sealed class PairMatchLaunchRulePolicy : IMatchLaunchRulePolicy
+public sealed class DuelMatchmaker : IMatchLaunchRulePolicy
 {
     public Option<EnterMatchCommand> Evaluate(
         GameRuleSetId ruleSetId,

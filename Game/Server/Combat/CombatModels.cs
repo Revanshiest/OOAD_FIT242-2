@@ -12,7 +12,7 @@ public sealed record ShipSpawnSpec(
     int AngleDegrees,
     int MaxHealth,
     int Radius,
-    bool IsBot);
+    bool IsBot, string TeamId = "");
 
 public sealed record MeteoriteSpawnSpec(
     string ItemId,
@@ -51,7 +51,7 @@ public sealed record MatchCompletionEvent(
 public sealed record MatchSnapshotParticipantDto(
     string PlayerId,
     string ShipId,
-    bool IsBot);
+    bool IsBot, string TeamId = "");
 
 public sealed record MatchSnapshotItemDto(
     string ItemId,

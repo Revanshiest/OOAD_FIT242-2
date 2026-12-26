@@ -84,8 +84,8 @@ public static class Program
             eventBus,
             timeProvider, book).Execute();
 
-        WorkerPoolMatchCreationPort matchCreationPort =
-            Ioc.Resolve<WorkerPoolMatchCreationPort>(RegisterIoCDependencyPregame.MatchCreationPortKey);
+        WorkerMatchLauncher matchCreationPort =
+            Ioc.Resolve<WorkerMatchLauncher>(RegisterIoCDependencyPregame.MatchCreationPortKey);
         MatchTickCoordinator tickCoordinator =
             Ioc.Resolve<MatchTickCoordinator>(RegisterIoCDependencyPregame.TickCoordinatorKey);
         PregameHttpRouteHandler pregameHttpHandler =

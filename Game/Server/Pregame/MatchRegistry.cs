@@ -51,7 +51,7 @@ public sealed class MatchRegistry
 
     public Option<MatchRecord> FindActiveMatchForPlayer(PlayerId playerId) =>
         FindLatestMatchForPlayer(playerId).Match(
-            match => match.Status == MatchStatus.Active ? Option<MatchRecord>.Some(match) : Option<MatchRecord>.None,
+            match => match.Status.CanAdvance ? Option<MatchRecord>.Some(match) : Option<MatchRecord>.None,
             () => Option<MatchRecord>.None);
 
     public Option<MatchRecord> FindLatestMatchForPlayer(PlayerId playerId)
@@ -64,7 +64,7 @@ public sealed class MatchRegistry
 
     public ImmutableArray<MatchRecord> GetActiveMatches() =>
         _matchesById.Values
-            .Where(match => match.Status == MatchStatus.Active)
+            .Where(match => match.Status.CanAdvance)
             .ToImmutableArray();
 
     public ImmutableArray<MatchRecord> GetAllMatches() =>
@@ -73,7 +73,7 @@ public sealed class MatchRegistry
     public void UpdateMatchTick(MatchId matchId, int currentTick)
     {
         _ = _matchesById.TryGetValue(matchId, out MatchRecord? existingMatch)
-            && existingMatch.Status == MatchStatus.Active
+            && existingMatch.Status.CanAdvance
             && _matchesById.TryUpdate(matchId, existingMatch with { CurrentTick = currentTick }, existingMatch);
     }
 
@@ -88,7 +88,7 @@ public sealed class MatchRegistry
             return Option<MatchRecord>.None;
         }
 
-        if (existingMatch.Status != MatchStatus.Active)
+        if (!existingMatch.Status.CanAdvance)
         {
             return Option<MatchRecord>.Some(existingMatch);
         }
@@ -102,7 +102,7 @@ public sealed class MatchRegistry
         };
 
         var final = _matchesById.AddOrUpdate(matchId, completedMatch,
-            (_, current) => current.Status == MatchStatus.Active
+            (_, current) => current.Status.CanAdvance
                 ? completedMatch with { CurrentTick = current.CurrentTick } : current);
         return Option<MatchRecord>.Some(final);
     }

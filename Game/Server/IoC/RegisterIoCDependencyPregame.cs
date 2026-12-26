@@ -12,6 +12,7 @@ namespace GameServer.IoC;
 
 public sealed class RegisterIoCDependencyPregame : ICommand
 {
+    public const string ModeKey = "Server.Pregame.Mode";
     public const string ConfigurationKey = "Server.Matchmaking.Configuration";
     public const string PoolKey = "Server.Matchmaking.Pool";
     public const string LaunchPolicyKey = "Server.Matchmaking.LaunchPolicy";
@@ -58,16 +59,17 @@ public sealed class RegisterIoCDependencyPregame : ICommand
     {
         DefaultRuleCatalog ruleCatalog = new(_eventBus, _timeProvider, _book);
         MatchRegistry matchRegistry = new();
-        PairMatchLaunchRulePolicy launchPolicy = new();
-        SimpleBotController botController = new();
-        WorkerPoolMatchCreationPort matchCreationPort = new(
+        var mode = ResolveOrDefault(ModeKey, MatchMode.Duel);
+        var launchPolicy = ResolveOrDefault(LaunchPolicyKey, () => mode.Selection);
+        var botController = ResolveOrDefault(BotControllerKey, () => mode.Bots);
+        WorkerMatchLauncher matchCreationPort = new(
             _workerPool,
             _primaryRouter,
             matchRegistry,
             ruleCatalog,
             _configuration,
             _eventBus,
-            _timeProvider);
+            _timeProvider, mode);
         MatchmakingPool matchmakingPool = new(
             launchPolicy,
             matchCreationPort,
@@ -75,7 +77,7 @@ public sealed class RegisterIoCDependencyPregame : ICommand
             ruleCatalog,
             _configuration,
             _eventBus,
-            _timeProvider);
+            _timeProvider, mode.Training);
         PrivateLobbyService lobbyService = new(
             matchmakingPool,
             matchCreationPort,
@@ -110,7 +112,6 @@ public sealed class RegisterIoCDependencyPregame : ICommand
 
         RegisterScopedInstance(ConfigurationKey, _configuration);
         RegisterScopedInstance(PoolKey, matchmakingPool);
-        RegisterScopedInstance(LaunchPolicyKey, launchPolicy);
         RegisterScopedInstance(RuleCatalogKey, ruleCatalog);
         RegisterScopedInstance<IRuleApprovalPort>(RuleApprovalPortKey, ruleCatalog);
         RegisterScopedInstance<IPregameRuleSelectionReadModelQuery>(RuleReadModelQueryKey, ruleCatalog);
@@ -118,8 +119,16 @@ public sealed class RegisterIoCDependencyPregame : ICommand
         RegisterScopedInstance(MatchCreationPortKey, matchCreationPort);
         RegisterScopedInstance(PrivateLobbyServiceKey, lobbyService);
         RegisterScopedInstance(TickCoordinatorKey, tickCoordinator);
-        RegisterScopedInstance(BotControllerKey, botController);
         RegisterScopedInstance(HttpHandlerKey, httpHandler);
+    }
+
+    private static T ResolveOrDefault<T>(string key, Func<T> create) where T : class
+    {
+        var existing = OptionalIocDependency.Resolve<T>(key);
+        if (existing is not null) return existing;
+        var instance = create();
+        RegisterScopedInstance(key, instance);
+        return instance;
     }
 
     private static void RegisterScopedInstance<TDependency>(string key, TDependency instance)

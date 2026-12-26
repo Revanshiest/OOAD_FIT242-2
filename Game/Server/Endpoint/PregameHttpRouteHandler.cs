@@ -209,12 +209,13 @@ public sealed class PregameHttpRouteHandler : IAuthHttpRequestHandler
                             new
                             {
                                 lobby = MapLobby(joinResult.Lobby),
-                                matchId = joinResult.Match.MatchId.ToString(),
-                                ruleSetId = joinResult.Match.RuleSetId.Value,
-                                participants = joinResult.Match.Participants.Select(participant => new
+                                matchId = joinResult.Match?.MatchId.ToString(),
+                                ruleSetId = joinResult.Lobby.RuleSetId.Value,
+                                participants = (joinResult.Match?.Participants ?? []).Select(participant => new
                                 {
                                     playerId = participant.PlayerId.Value,
                                     shipId = participant.ShipId,
+                                    teamId = participant.TeamId,
                                     isBot = participant.IsBot
                                 })
                             }),
@@ -402,7 +403,7 @@ public sealed class PregameHttpRouteHandler : IAuthHttpRequestHandler
                     }
 
                     InboundMessage forfeitMessage = new(
-                        WorkerPoolMatchCreationPort.ComputeRoutingKey(matchId),
+                        WorkerMatchLauncher.ComputeRoutingKey(matchId),
                         matchId.ToString(),
                         string.Empty,
                         CombatCommandNames.ServerForfeitMatch,

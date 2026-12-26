@@ -72,41 +72,20 @@ public sealed class PrivateLobbyService
                 "Invite code must contain 6 valid characters.");
         }
 
-        if (!_lobbiesByCode.TryGetValue(inviteCode, out PrivateLobby? existingLobby))
+        var existingLobby = GetLobby(inviteCode).GetValueOrDefault(null!);
+        if (existingLobby is null)
         {
-            return PregameResult<PrivateLobbyJoinResult>.Fail(
-                PregameErrorCode.LobbyNotFound,
-                "Private lobby with the specified invite code was not found.");
+            return PregameResult<PrivateLobbyJoinResult>.Fail(PregameErrorCode.LobbyNotFound, "Lobby not found.");
         }
 
-        DateTimeOffset now = _timeProvider.GetUtcNow();
-        if (existingLobby.Status == PrivateLobbyStatus.Open && now > existingLobby.ExpiresAtUtc)
+        if (existingLobby.Status.Rejection is { } rejection)
         {
-            _ = _lobbiesByCode.TryUpdate(inviteCode, existingLobby with { Status = PrivateLobbyStatus.Expired }, existingLobby);
-            return PregameResult<PrivateLobbyJoinResult>.Fail(
-                PregameErrorCode.LobbyExpired,
-                "Private lobby invite code has expired.");
+            return PregameResult<PrivateLobbyJoinResult>.Fail(rejection.ErrorCode, rejection.Message);
         }
 
-        if (existingLobby.Status == PrivateLobbyStatus.Expired)
+        if (existingLobby.Guests.Any(guest => guest.PlayerId == guestPlayer.PlayerId))
         {
-            return PregameResult<PrivateLobbyJoinResult>.Fail(
-                PregameErrorCode.LobbyExpired,
-                "Private lobby invite code has expired.");
-        }
-
-        if (existingLobby.Status == PrivateLobbyStatus.Closed)
-        {
-            return PregameResult<PrivateLobbyJoinResult>.Fail(
-                PregameErrorCode.LobbyClosed,
-                "Private lobby has already been closed.");
-        }
-
-        if (existingLobby.Status == PrivateLobbyStatus.Matched)
-        {
-            return PregameResult<PrivateLobbyJoinResult>.Fail(
-                PregameErrorCode.LobbyAlreadyMatched,
-                "Private lobby has already started a match.");
+            return PregameResult<PrivateLobbyJoinResult>.Fail(PregameErrorCode.PlayerAlreadyQueued, "Guest already joined.");
         }
 
         if (existingLobby.HostPlayer.PlayerId == guestPlayer.PlayerId)
@@ -116,12 +95,15 @@ public sealed class PrivateLobbyService
                 "Host player cannot join their own private lobby as a guest.");
         }
 
-        MatchId matchId = MatchId.New();
-        PrivateLobby matchedLobby = existingLobby with
+        var guests = existingLobby.Guests.Add(guestPlayer);
+        ImmutableArray<AuthenticatedPlayerContext> players = [existingLobby.HostPlayer, .. guests];
+        var selected = _matchmakingPool.SelectLineup(existingLobby.RuleSetId, players);
+        var matchedLobby = existingLobby with
         {
-            Status = PrivateLobbyStatus.Matched,
+            Guests = guests,
             GuestPlayerId = guestPlayer.PlayerId,
-            MatchId = matchId
+            MatchId = selected.Match(command => (MatchId?)command.MatchId, () => null),
+            Status = selected.IsSome ? PrivateLobbyStatus.Matched : PrivateLobbyStatus.Open
         };
 
         if (!_lobbiesByCode.TryUpdate(inviteCode, matchedLobby, existingLobby))
@@ -131,8 +113,12 @@ public sealed class PrivateLobbyService
                 "Private lobby was already claimed by another player.");
         }
 
-        ImmutableArray<AuthenticatedPlayerContext> players = [existingLobby.HostPlayer, guestPlayer];
-        EnterMatchCommand enterCommand = new(matchId, players, existingLobby.RuleSetId);
+        if (selected.IsNone)
+        {
+            return PregameResult<PrivateLobbyJoinResult>.Success(new(matchedLobby, null));
+        }
+
+        var enterCommand = selected.GetValueOrDefault(null!);
         GameRuleSet effectiveRuleSet = _ruleCatalog.BuildEffectiveRuleSet(
             matchedLobby.RuleSetId,
             matchedLobby.EffectiveApprovedRules);
@@ -142,7 +128,7 @@ public sealed class PrivateLobbyService
             .Match(
                 matchRecord =>
                 {
-                    _matchmakingPool.ClearSearches(players);
+                    _matchmakingPool.ClearSearches(enterCommand.Players);
                     return PregameResult<PrivateLobbyJoinResult>.Success(new PrivateLobbyJoinResult(matchedLobby, matchRecord));
                 },
                 failure =>
@@ -253,21 +239,14 @@ public sealed class PrivateLobbyService
         }
 
         return GetLobby(inviteCode).Match(
-            lobby => lobby.Status switch
+            lobby =>
             {
-                PrivateLobbyStatus.Expired => PregameResult<PrivateLobby>.Fail(
-                    PregameErrorCode.LobbyExpired,
-                    "Private lobby invite code has expired."),
-                PrivateLobbyStatus.Closed => PregameResult<PrivateLobby>.Fail(
-                    PregameErrorCode.LobbyClosed,
-                    "Private lobby has already been closed."),
-                PrivateLobbyStatus.Matched => PregameResult<PrivateLobby>.Fail(
-                    PregameErrorCode.LobbyAlreadyMatched,
-                    "Private lobby has already started a match."),
-                _ when lobby.HostPlayer.PlayerId != actorPlayer.PlayerId => PregameResult<PrivateLobby>.Fail(
-                    PregameErrorCode.NotLobbyOwner,
-                    "Only the lobby host can modify rules for this private lobby."),
-                _ => PregameResult<PrivateLobby>.Success(lobby)
+                if (lobby.Status.Rejection is { } failure)
+                    return PregameResult<PrivateLobby>.Fail(failure.ErrorCode, failure.Message);
+
+                return lobby.HostPlayer.PlayerId == actorPlayer.PlayerId
+                    ? PregameResult<PrivateLobby>.Success(lobby)
+                    : PregameResult<PrivateLobby>.Fail(PregameErrorCode.NotLobbyOwner, "Only the host can edit the lobby.");
             },
             () => PregameResult<PrivateLobby>.Fail(
                 PregameErrorCode.LobbyNotFound,
@@ -278,24 +257,13 @@ public sealed class PrivateLobbyService
     {
         ArgumentNullException.ThrowIfNull(actorPlayer);
 
-        string inviteCode = NormalizeInviteCode(rawInviteCode);
-        if (!_lobbiesByCode.TryGetValue(inviteCode, out PrivateLobby? existingLobby))
+        return GetEditableHostLobby(actorPlayer, rawInviteCode).Match(lobby =>
         {
-            return PregameResult<PrivateLobby>.Fail(
-                PregameErrorCode.LobbyNotFound,
-                "Private lobby with the specified invite code was not found.");
-        }
-
-        if (existingLobby.HostPlayer.PlayerId != actorPlayer.PlayerId)
-        {
-            return PregameResult<PrivateLobby>.Fail(
-                PregameErrorCode.NotLobbyOwner,
-                "Only the lobby host can close this private lobby.");
-        }
-
-        PrivateLobby closedLobby = existingLobby with { Status = PrivateLobbyStatus.Closed };
-        _ = _lobbiesByCode.TryUpdate(inviteCode, closedLobby, existingLobby);
-        return PregameResult<PrivateLobby>.Success(closedLobby);
+            var closed = lobby with { Status = PrivateLobbyStatus.Closed };
+            return _lobbiesByCode.TryUpdate(lobby.InviteCode, closed, lobby)
+                ? PregameResult<PrivateLobby>.Success(closed)
+                : PregameResult<PrivateLobby>.Fail(PregameErrorCode.LobbyAlreadyMatched, "Lobby changed concurrently.");
+        }, failure => PregameResult<PrivateLobby>.Fail(failure.ErrorCode, failure.Message));
     }
 
     public Option<PrivateLobby> GetLobby(string rawInviteCode)

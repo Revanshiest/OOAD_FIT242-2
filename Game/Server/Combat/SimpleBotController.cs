@@ -9,7 +9,13 @@ using GameServer.Messaging;
 
 namespace GameServer.Combat;
 
-public sealed class SimpleBotController
+public interface IBotController
+{
+    ImmutableArray<InboundMessage> ComputeCommands(IReadOnlyGameScope scope, PlayerId botPlayerId,
+        string botShipId, MatchId matchId, int routingKey);
+}
+
+public sealed class SimpleBotController : IBotController
 {
     private const int AimToleranceDegrees = 22;
     private const int RotationStepDegrees = 12;

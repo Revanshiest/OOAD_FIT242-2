@@ -261,7 +261,7 @@ public sealed class PregameHttpAndOwnershipTests
         Assert.NotNull(Ioc.Resolve<IRuleApprovalPort>(RegisterIoCDependencyPregame.RuleApprovalPortKey));
         Assert.NotNull(Ioc.Resolve<IPregameRuleSelectionReadModelQuery>(RegisterIoCDependencyPregame.RuleReadModelQueryKey));
         Assert.NotNull(Ioc.Resolve<MatchRegistry>(RegisterIoCDependencyPregame.MatchRegistryKey));
-        Assert.NotNull(Ioc.Resolve<WorkerPoolMatchCreationPort>(RegisterIoCDependencyPregame.MatchCreationPortKey));
+        Assert.NotNull(Ioc.Resolve<WorkerMatchLauncher>(RegisterIoCDependencyPregame.MatchCreationPortKey));
         Assert.NotNull(Ioc.Resolve<MatchTickCoordinator>(RegisterIoCDependencyPregame.TickCoordinatorKey));
         Assert.NotNull(Ioc.Resolve<PregameHttpRouteHandler>(RegisterIoCDependencyPregame.HttpHandlerKey));
     }

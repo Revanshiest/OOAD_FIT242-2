@@ -16,7 +16,7 @@ public static class MatchSnapshotBuilder
             .Select(participant => new MatchSnapshotParticipantDto(
                 participant.PlayerId.Value,
                 participant.ShipId,
-                participant.IsBot))
+                participant.IsBot, participant.TeamId))
             .ToImmutableArray();
 
         if (scope is null)

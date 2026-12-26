@@ -13,7 +13,7 @@ public sealed class MatchTickCoordinator : IDisposable
     private readonly MatchmakingPool _matchmakingPool;
     private readonly IMatchScopeReader _matchCreationPort;
     private readonly PrimaryRouter _primaryRouter;
-    private readonly SimpleBotController _botController;
+    private readonly IBotController _botController;
     private readonly MatchmakingConfiguration _configuration;
     private readonly TimeProvider _timeProvider;
     private readonly object _lifecycleLock = new();
@@ -26,7 +26,7 @@ public sealed class MatchTickCoordinator : IDisposable
         MatchmakingPool matchmakingPool,
         IMatchScopeReader matchCreationPort,
         PrimaryRouter primaryRouter,
-        SimpleBotController botController,
+        IBotController botController,
         MatchmakingConfiguration configuration,
         TimeProvider timeProvider)
     {
@@ -103,7 +103,7 @@ public sealed class MatchTickCoordinator : IDisposable
 
         return activeMatches.Aggregate(0, (dispatchedCount, matchRecord) =>
         {
-            int routingKey = WorkerPoolMatchCreationPort.ComputeRoutingKey(matchRecord.MatchId);
+            int routingKey = WorkerMatchLauncher.ComputeRoutingKey(matchRecord.MatchId);
             DispatchBotCommands(matchRecord, routingKey);
 
             string tickPayload = JsonSerializer.Serialize(new { matchId = matchRecord.MatchId.ToString() });

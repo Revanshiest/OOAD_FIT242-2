@@ -19,6 +19,7 @@ public static class CombatItemProperties
     public const string RemainingLifetimeTicks = "RemainingLifetimeTicks";
     public const string Radius = "Radius";
     public const string Damage = "Damage";
+    public const string TeamId = "TeamId";
     public const string IsBot = "IsBot";
     public const string Score = "Score";
     public const string FiringFlashTicks = "FiringFlashTicks";
