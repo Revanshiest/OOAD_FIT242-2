@@ -60,7 +60,8 @@ public sealed class HttpListenerEndpointAdapter : IDisposable
         _routeHandler = routeHandler;
         Port = port;
         BindAddress = normalizedHost;
-        _listener.Prefixes.Add($"http://{normalizedHost}:{port}/");
+        string prefixHost = normalizedHost == IPAddress.Any.ToString() ? "*" : normalizedHost;
+        _listener.Prefixes.Add($"http://{prefixHost}:{port}/");
 
         _methodHandlers = new(StringComparer.OrdinalIgnoreCase)
         {

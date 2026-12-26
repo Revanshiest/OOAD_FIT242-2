@@ -16,11 +16,13 @@ public static class Program
     public static int Main(string[] arguments)
     {
         var matchmakingConfiguration = MatchmakingConfiguration.CreateDefault();
+        AuthConfiguration authConfiguration;
         RuleBook book;
         ServerOptions options;
         try
         {
             options = ServerOptions.Parse(arguments);
+            authConfiguration = AuthEnvironment.Read();
             var path = Environment.GetEnvironmentVariable("GAME_RULES_FILE");
             book = string.IsNullOrWhiteSpace(path)
                 ? DuelBalance.Create(matchmakingConfiguration)
@@ -37,7 +39,6 @@ public static class Program
         new RegisterIoCDependencyServerItemAdapters().Execute();
         new RegisterIoCDependencyServerRouter().Execute();
 
-        AuthConfiguration authConfiguration = AuthEnvironment.Read();
         AuthDomainEventBus eventBus = new();
         TimeProvider timeProvider = TimeProvider.System;
         AuthProfile auth = new(authConfiguration, AuthStorage.Persistent(authConfiguration.StoragePath),
@@ -87,11 +88,7 @@ public static class Program
                 Ioc.Resolve<PregameHttpRouteHandler>(RegisterIoCDependencyPregame.HttpHandlerKey);
             var authHttpHandler = Ioc.Resolve<IHttpRequestHandler>(RegisterIoCDependencyAuth.HttpHandlerKey);
             StaticFileHttpRouteHandler staticFileHandler = new(options.WebRootDirectory);
-            HttpRouteTable compositeHandler = new([
-                authHttpHandler,
-            pregameHttpHandler,
-            staticFileHandler
-            ]);
+            HttpRouteTable routes = new([authHttpHandler, pregameHttpHandler, staticFileHandler]);
 
             var sessionAuthenticator = Ioc.Resolve<IAuthenticator>(RegisterIoCDependencyAuth.SessionAuthenticatorKey);
             GameItemOwnershipAdmissionRule ownershipRule = new(matchScopes.TryGetGameScopeById, commandDeserializer.Permissions);
@@ -106,7 +103,7 @@ public static class Program
             using HttpListenerEndpointAdapter httpAdapter = new(
                 endpoint,
                 options.Port,
-                compositeHandler,
+                routes,
                 options.BindAddress);
 
             tickCoordinator.Start();

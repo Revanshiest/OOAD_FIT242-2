@@ -233,6 +233,22 @@ public sealed class PregameHttpAndOwnershipTests
     }
 
     [Fact]
+    public async Task AllInterfacesBindingAcceptsRequestsThroughPublishedLoopbackAddress()
+    {
+        using PregameTestHarness harness = new();
+        var port = TestPortAllocator.GetFreePort();
+        using HttpListenerEndpointAdapter adapter =
+            new(harness.Endpoint, port, harness.CompositeHttpHandler, IPAddress.Any.ToString());
+        adapter.Start();
+
+        using HttpClient client = new();
+        using var response = await client.GetAsync($"http://127.0.0.1:{port}/");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("running", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public void HttpListenerAndIoCRegistration_SupportBindAddressValidationAndAllPregameKeys()
     {
         using PregameTestHarness harness = new();
