@@ -83,7 +83,9 @@ public sealed class JsonServerCommandDeserializer : IServerCommandDeserializer
 
             if (string.Equals(message.CommandName, ServerCommandNames.Move, StringComparison.Ordinal))
             {
-                return BuildOwnedMoveItemCommand(arguments, targetGame, message.AuthenticatedPlayerId);
+                var action = _commandFactories[message.CommandName](arguments.Clone(), targetGame);
+                return new AuthorizedGameItemCommand(targetGame.Scope, ReadRequiredString(arguments, ItemIdArgumentName),
+                    PlayerId.Parse(message.AuthenticatedPlayerId), action);
             }
         }
 
@@ -144,13 +146,6 @@ public sealed class JsonServerCommandDeserializer : IServerCommandDeserializer
     private static ICommand BuildMoveItemCommand(JsonElement arguments, Game targetGame)
     {
         return new MoveGameItemCommand(targetGame.Scope, ReadRequiredString(arguments, ItemIdArgumentName));
-    }
-
-    private static ICommand BuildOwnedMoveItemCommand(JsonElement arguments, Game targetGame, string actorPlayerId)
-    {
-        string itemId = ReadRequiredString(arguments, ItemIdArgumentName);
-        var moveCommand = new MoveGameItemCommand(targetGame.Scope, itemId);
-        return new AuthorizedGameItemCommand(targetGame.Scope, itemId, PlayerId.Parse(actorPlayerId), moveCommand);
     }
 
     private static string? ReadOptionalString(JsonElement element, string propertyName) =>
