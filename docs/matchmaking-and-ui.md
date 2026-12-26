@@ -1,8 +1,10 @@
 # Онлайн-матчмейкинг, боевой цикл и веб-интерфейс
 
-Документ описывает реализацию контура предыгры (`Game/Server/Pregame`), минимального живого боевого цикла (`Game/Server/Combat`), HTTP-API предыгры и арены (`Game/Server/Endpoint/PregameHttpRouteHandler.cs`), а также автономного веб-хоста `Game.Web` (чистые HTML5, CSS3, ES Modules, SVG и HTML5 Canvas 2D без Node.js, npm, Vite и Docker).
+Документ описывает реализацию контура предыгры (`Game/Server/Pregame`), минимального живого боевого цикла (`Game/Server/Combat`), HTTP-API предыгры и арены (`Game/Server/Endpoint/PregameHttpRouteHandler.cs`), а также автономного веб-хоста `Game.Web` (чистые HTML5, CSS3, ES Modules, SVG и HTML5 Canvas 2D без этапа сборки клиента).
 
 ## 1. Запуск локального окружения
+
+Для запуска игры вместе с Mailpit выполните `docker compose up --build --wait` из корня репозитория. [Инструкция по запуску и настройке портов](../README.md#быстрый-запуск-через-docker-compose) описывает контейнерное окружение. Ниже приведён способ запуска непосредственно на компьютере.
 
 ### 1.1 Почтовый сервер Mailpit (без Docker)
 

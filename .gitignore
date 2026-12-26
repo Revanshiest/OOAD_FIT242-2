@@ -401,3 +401,4 @@ FodyWeavers.xsd
 
 # Runtime auth state storage
 data/
+/.env
