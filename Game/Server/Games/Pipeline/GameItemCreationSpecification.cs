@@ -5,4 +5,5 @@ public sealed record GameItemCreationSpecification(
     string ItemId,
     string DomainType,
     Vector Position,
-    Vector Speed);
+    Vector Speed,
+    string? OwnerPlayerId = null);

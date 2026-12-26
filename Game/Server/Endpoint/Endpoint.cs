@@ -21,7 +21,7 @@ public sealed class Endpoint : IEndpoint
 
     private static readonly Func<string, EndpointResponse> RejectDuringShutdown = _ => StoppingResponse;
 
-    private readonly IAuthenticator _authenticator;
+    private readonly Func<InboundMessage, InboundMessage?> _authenticate;
     private readonly IMessageParser<InboundMessage> _messageParser;
     private readonly Func<InboundMessage, MessageDispatchResult> _dispatch;
     private readonly IGameRateLimiter _gameRateLimiter;
@@ -67,7 +67,7 @@ public sealed class Endpoint : IEndpoint
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(commandAdmissionRules);
 
-        _authenticator = authenticator;
+        _authenticate = MessageAuthentication.Bind(authenticator);
         _messageParser = messageParser;
         _dispatch = router is IMessageRouter messageRouter
             ? messageRouter.TryDispatch
@@ -78,7 +78,7 @@ public sealed class Endpoint : IEndpoint
             };
         _gameRateLimiter = gameRateLimiter;
         _timeProvider = timeProvider;
-        _admissionChecks = [AuthenticateMessage, CheckCommandAccess, .. commandAdmissionRules, AdmitWithinGameRateLimit];
+        _admissionChecks = [CheckCommandAccess, .. commandAdmissionRules, AdmitWithinGameRateLimit];
         Array.ForEach(_admissionChecks, rule => ArgumentNullException.ThrowIfNull(rule, nameof(commandAdmissionRules)));
         _accept = AcceptActive;
     }
@@ -124,22 +124,24 @@ public sealed class Endpoint : IEndpoint
             return MalformedMessageResponse;
         }
 
-        foreach (var check in _admissionChecks)
+        var authenticatedMessage = _authenticate(inboundMessage);
+        if (authenticatedMessage is null)
         {
-            if (check(inboundMessage) is { } rejection)
-            {
-                return new EndpointResponse(false, 0, rejection);
-            }
+            return new EndpointResponse(false, 0, EndpointRejectionReason.AuthenticationFailed);
+        }
+
+        var rejection = _admissionChecks.Select(check => check(authenticatedMessage))
+            .FirstOrDefault(reason => reason.HasValue);
+        if (rejection.HasValue)
+        {
+            return new EndpointResponse(false, 0, rejection.Value);
         }
 
         lock (_dispatchGate)
         {
-            return IsAcceptanceSealed ? StoppingResponse : DispatchToWorker(inboundMessage);
+            return IsAcceptanceSealed ? StoppingResponse : DispatchToWorker(authenticatedMessage);
         }
     }
-
-    private EndpointRejectionReason? AuthenticateMessage(InboundMessage message) =>
-        _authenticator.TryAuthenticate(message) ? null : EndpointRejectionReason.AuthenticationFailed;
 
     private static EndpointRejectionReason? CheckCommandAccess(InboundMessage message) =>
         ServerCommandNames.HasReservedPrefix(message.CommandName) ? EndpointRejectionReason.ForbiddenCommand : null;

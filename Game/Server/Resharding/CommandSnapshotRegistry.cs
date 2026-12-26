@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Game.Commands;
+using GameServer.Auth.Domain;
 using GameServer.Games;
 using GameServer.Games.Pipeline;
 using GameServer.Messaging;
@@ -28,6 +29,15 @@ public sealed class CommandSnapshotRegistry
         Register<SuspendGameCommand>(ServerCommandNames.Suspend,
             command => new JsonObject { ["resumeRequested"] = command.ResumeRequested },
             (root, game, _) => RestoreSuspendCommand(root, game));
+        Register<AuthorizedGameItemCommand>("owned-action.v1",
+            command => new JsonObject
+            {
+                ["itemId"] = command.ItemId,
+                ["player"] = command.ActorPlayerId.Value,
+                ["action"] = Serialize(command.Action)
+            },
+            (root, game, scope) => new AuthorizedGameItemCommand(scope, ReadRequiredString(root, "itemId"),
+                PlayerId.Parse(ReadRequiredString(root, "player")), Restore(ReadRequiredString(root, "action"), game, scope)));
         Register<CreateGameItemMacroCommand>(ServerCommandNames.CreateItem, WriteCreateItem, RestoreCreateItemCommand);
     }
 
@@ -46,11 +56,8 @@ public sealed class CommandSnapshotRegistry
 
             _writers.Add(typeof(TCommand), command =>
             {
-                var descriptor = new JsonObject { ["command"] = name };
-                foreach (var field in write((TCommand)command))
-                {
-                    descriptor.Add(field.Key, field.Value?.DeepClone());
-                }
+                JsonObject descriptor = write((TCommand)command).DeepClone().AsObject();
+                descriptor.Add("command", name);
                 return descriptor.ToJsonString();
             });
             _readers.Add(name, read);
@@ -96,6 +103,7 @@ public sealed class CommandSnapshotRegistry
         return new JsonObject
         {
             ["itemId"] = specification.ItemId,
+            ["owner"] = specification.OwnerPlayerId,
             ["type"] = specification.DomainType,
             ["position"] = JsonSerializer.SerializeToNode(specification.Position.Coordinates),
             ["speed"] = JsonSerializer.SerializeToNode(specification.Speed.Coordinates)
@@ -130,7 +138,8 @@ public sealed class CommandSnapshotRegistry
             itemId,
             type,
             new Vector(positionArray),
-            new Vector(speedArray));
+            new Vector(speedArray),
+            root.TryGetProperty("owner", out var owner) ? owner.GetString() : null);
 
         return new CreateGameItemMacroCommand(targetScope, specification);
     }

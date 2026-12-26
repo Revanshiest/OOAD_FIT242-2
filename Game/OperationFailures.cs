@@ -5,22 +5,23 @@ using System.Diagnostics;
 internal static class OperationFailures
 {
     public static void Record(string operation, Exception exception, string? identifier = null) =>
-        Trace.TraceError("operation={0} id={1} exception={2} detail={3}",
-            operation, identifier, exception.GetType().FullName, exception.Message);
+        Trace.TraceError("operation={0} id={1} exception={2}",
+            operation, identifier, exception.GetType().FullName);
 
     public static void Notify<TObserver>(TObserver? observers, Action<TObserver> notify)
         where TObserver : Delegate
     {
-        foreach (var observer in Delegate.EnumerateInvocationList(observers))
+        if (observers is null) return;
+        Array.ForEach(observers.GetInvocationList(), observer =>
         {
             try
             {
-                notify(observer);
+                notify((TObserver)observer);
             }
             catch (Exception exception)
             {
                 Record("observer.notify", exception);
             }
-        }
+        });
     }
 }

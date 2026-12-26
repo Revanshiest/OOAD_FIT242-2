@@ -4,6 +4,7 @@ using System.Text.Json;
 namespace GameServer.Workers;
 
 using Game;
+using GameServer.Auth.Domain;
 using global::Game.IoC;
 using GameServer.Games.Pipeline;
 using GameServer.Messaging;
@@ -15,11 +16,12 @@ public sealed class JsonServerCommandDeserializer : IServerCommandDeserializer
     private const string TypeArgumentName = "type";
     private const string PositionArgumentName = "position";
     private const string SpeedArgumentName = "speed";
+    private const string OwnerArgumentName = "owner";
     public const int MaxCoordinateMagnitude = 100000;
     public const int MaxSpeedMagnitude = 10000;
 
     private readonly ConcurrentDictionary<string, Func<JsonElement, Game, ICommand>> _commandFactories;
-    private readonly TimeProvider _timeProvider;
+    public CommandPermissions Permissions { get; } = new();
 
     public JsonServerCommandDeserializer()
         : this(TimeProvider.System, null)
@@ -37,18 +39,13 @@ public sealed class JsonServerCommandDeserializer : IServerCommandDeserializer
     {
         ArgumentNullException.ThrowIfNull(timeProvider);
 
-        _timeProvider = timeProvider;
-        _commandFactories = new ConcurrentDictionary<string, Func<JsonElement, Game, ICommand>>
+        var defaults = new Dictionary<string, Func<JsonElement, Game, ICommand>>
         {
             [ServerCommandNames.CreateItem] = BuildCreateItemCommand,
             [ServerCommandNames.Move] = BuildMoveItemCommand,
-            [ServerCommandNames.Suspend] = (_, targetGame) => new SuspendGameCommand(targetGame, _timeProvider)
+            [ServerCommandNames.Suspend] = (_, targetGame) => new SuspendGameCommand(targetGame, timeProvider)
         };
-
-        foreach (var customFactory in customFactories ?? Enumerable.Empty<KeyValuePair<string, Func<JsonElement, Game, ICommand>>>())
-        {
-            _commandFactories[customFactory.Key] = customFactory.Value;
-        }
+        _commandFactories = new(customFactories?.UnionBy(defaults, pair => pair.Key) ?? defaults);
     }
 
     public void RegisterCommandFactory(string commandName, Func<JsonElement, Game, ICommand> factory)
@@ -73,9 +70,19 @@ public sealed class JsonServerCommandDeserializer : IServerCommandDeserializer
         }
 
         var factory = _commandFactories.GetValueOrDefault(message.CommandName);
-        return factory != null
-            ? factory(arguments.Clone(), targetGame)
-            : ResolveFallbackCommand(message, targetGame, arguments.Clone());
+        ICommand Create(JsonElement data) => factory is null
+            ? ResolveFallbackCommand(message, targetGame, data)
+            : factory(data, targetGame);
+
+        if (string.IsNullOrWhiteSpace(message.AuthenticatedPlayerId))
+        {
+            return Create(arguments.Clone());
+        }
+
+        var policy = Permissions.Find(message.CommandName)
+            ?? throw new UnauthorizedAccessException("No player permission registered for this action.");
+        var action = new PlayerAction(PlayerId.Parse(message.AuthenticatedPlayerId), arguments.Clone());
+        return policy.Bind(action, targetGame.Scope, Create);
     }
 
     private static ICommand ResolveFallbackCommand(InboundMessage message, Game targetGame, JsonElement arguments)
@@ -103,7 +110,8 @@ public sealed class JsonServerCommandDeserializer : IServerCommandDeserializer
             ReadRequiredString(arguments, ItemIdArgumentName),
             ReadRequiredString(arguments, TypeArgumentName),
             ReadClampedVector(arguments.GetProperty(PositionArgumentName), MaxCoordinateMagnitude),
-            ReadClampedVector(arguments.GetProperty(SpeedArgumentName), MaxSpeedMagnitude));
+            ReadClampedVector(arguments.GetProperty(SpeedArgumentName), MaxSpeedMagnitude),
+            ReadOptionalString(arguments, OwnerArgumentName));
 
         return OptionalIocDependency.Resolve<ICommand>("Games.CreateItem", targetGame.Scope, specification)
             ?? new CreateGameItemPipeline(targetGame.Scope, specification).Build();
@@ -113,6 +121,11 @@ public sealed class JsonServerCommandDeserializer : IServerCommandDeserializer
     {
         return new MoveGameItemCommand(targetGame.Scope, ReadRequiredString(arguments, ItemIdArgumentName));
     }
+
+    private static string? ReadOptionalString(JsonElement element, string propertyName) =>
+        element.TryGetProperty(propertyName, out JsonElement propertyElement) && propertyElement.ValueKind == JsonValueKind.String
+            ? propertyElement.GetString()
+            : null;
 
     private static string ReadRequiredString(JsonElement element, string propertyName)
     {

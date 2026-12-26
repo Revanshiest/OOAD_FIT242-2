@@ -33,28 +33,18 @@ public sealed class CommandFailureDispatcher : ICommandFailureHandler
             return;
         }
 
-        handler(command, exception);
+        global::Game.OperationFailures.Notify(handler, recovery => recovery(command, exception));
     }
 
     private Action<ICommand, Exception>? FindHandler(Type commandType, Type exceptionType)
     {
         lock (_sync)
         {
-            foreach (var registeredCommand in EnumerateCommandContracts(commandType))
-            {
-                if (!_handlers.TryGetValue(registeredCommand, out var byException))
-                {
-                    continue;
-                }
-
-                var match = EnumerateTypeHierarchy(exceptionType).FirstOrDefault(byException.ContainsKey);
-                if (match is not null)
-                {
-                    return byException[match];
-                }
-            }
-
-            return null;
+            return EnumerateCommandContracts(commandType)
+                .Select(contract => _handlers.GetValueOrDefault(contract))
+                .OfType<Dictionary<Type, Action<ICommand, Exception>>>()
+                .SelectMany(handlers => EnumerateTypeHierarchy(exceptionType).Select(type => handlers.GetValueOrDefault(type)))
+                .FirstOrDefault(handler => handler is not null);
         }
     }
 
@@ -66,13 +56,6 @@ public sealed class CommandFailureDispatcher : ICommandFailureHandler
                 .ThenBy(type => type.FullName, StringComparer.Ordinal))
             .Append(typeof(ICommand));
 
-    private static IEnumerable<Type> EnumerateTypeHierarchy(Type type)
-    {
-        Type? current = type;
-        while (current is not null)
-        {
-            yield return current;
-            current = current.BaseType;
-        }
-    }
+    private static IEnumerable<Type> EnumerateTypeHierarchy(Type type) =>
+        type.BaseType is { } parent ? EnumerateTypeHierarchy(parent).Prepend(type) : [type];
 }

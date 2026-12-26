@@ -1,0 +1,61 @@
+using System.Collections.Immutable;
+using GameServer.Auth.Domain;
+using GameServer.Auth.Ports;
+
+namespace GameServer.Auth.Application;
+
+public sealed record LobbyAdmissionResult(IssuedPlayerSession Session, LobbyEntry LobbyEntry);
+
+public sealed class EnterLobbyCommandHandler(
+    IPlayerSessionRepository sessionRepository,
+    ILobbyEntryRepository lobbyEntryRepository,
+    ISecureSecretGenerator secretGenerator,
+    ISecretHasher secretHasher,
+    TimeSpan sessionTimeToLive)
+{
+    private readonly IPlayerSessionRepository _sessionRepository =
+        sessionRepository ?? throw new ArgumentNullException(nameof(sessionRepository));
+    private readonly ILobbyEntryRepository _lobbyEntryRepository =
+        lobbyEntryRepository ?? throw new ArgumentNullException(nameof(lobbyEntryRepository));
+    private readonly ISecureSecretGenerator _secretGenerator =
+        secretGenerator ?? throw new ArgumentNullException(nameof(secretGenerator));
+    private readonly ISecretHasher _secretHasher =
+        secretHasher ?? throw new ArgumentNullException(nameof(secretHasher));
+
+    public LobbyAdmissionResult Handle(EnterLobbyCommand command)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+
+        SessionId sessionId = SessionId.New();
+        string accessToken = _secretGenerator.GenerateSessionToken();
+        ImmutableArray<byte> tokenHash = _secretHasher.HashSessionToken(accessToken);
+        DateTimeOffset issuedAtUtc = command.OccurredAtUtc;
+        DateTimeOffset expiresAtUtc = issuedAtUtc + sessionTimeToLive;
+
+        PlayerSession session = new(
+            sessionId,
+            command.PlayerId,
+            tokenHash,
+            issuedAtUtc,
+            expiresAtUtc,
+            new ActiveSessionState());
+        _sessionRepository.Save(session);
+
+        LobbyEntry lobbyEntry = new(
+            command.PlayerId,
+            sessionId,
+            issuedAtUtc,
+            expiresAtUtc);
+        _lobbyEntryRepository.Save(lobbyEntry);
+
+
+        IssuedPlayerSession issuedSession = new(
+            sessionId,
+            command.PlayerId,
+            accessToken,
+            issuedAtUtc,
+            expiresAtUtc);
+
+        return new LobbyAdmissionResult(issuedSession, lobbyEntry);
+    }
+}
