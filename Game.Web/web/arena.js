@@ -1,3 +1,6 @@
+import { createBackground } from "./background.js";
+import { createPainters } from "./painters.js";
+
 const STAR_LAYERS = [
   { count: 70, speed: 0.08, radius: 1.0, alpha: 0.42 },
   { count: 44, speed: 0.16, radius: 1.5, alpha: 0.65 },
@@ -44,12 +47,15 @@ export function createArenaRenderer(canvas, onHudUpdate) {
 
   let dragState = null;
   let animationFrameId = null;
-  let lastFrameTime = performance.now();
   let snapshotTime = performance.now();
   let currentPlayerId = "";
   let currentSnapshot = null;
-  let interpolatedItems = new Map();
-  let torpedoTrails = new Map();
+  const interpolatedItems = new Map();
+  const torpedoTrails = new Map();
+
+  const { drawBackground, drawArenaGrid } = createBackground(context, camera, stars);
+  const painters = createPainters(context, torpedoTrails, () => currentPlayerId);
+  let layers = new Map();
 
   function resizeCanvas() {
     const rect = canvas.getBoundingClientRect();
@@ -85,7 +91,7 @@ export function createArenaRenderer(canvas, onHudUpdate) {
     }
 
     const activeIds = new Set();
-    for (const item of snapshot.items || []) {
+    (snapshot.items || []).forEach(item => {
       activeIds.add(item.itemId);
       const existing = interpolatedItems.get(item.itemId);
       if (existing) {
@@ -119,15 +125,16 @@ export function createArenaRenderer(canvas, onHudUpdate) {
         }
         torpedoTrails.set(item.itemId, trail);
       }
-    }
+    });
 
-    for (const key of interpolatedItems.keys()) {
+    interpolatedItems.forEach((_, key) => {
       if (!activeIds.has(key)) {
         interpolatedItems.delete(key);
         torpedoTrails.delete(key);
       }
-    }
+    });
 
+    layers = Map.groupBy(interpolatedItems.values(), entry => entry.data.type);
     if (!previousSnapshot || previousSnapshot.matchId !== snapshot.matchId) {
       camera.autoFit = true;
     }
@@ -137,324 +144,16 @@ export function createArenaRenderer(canvas, onHudUpdate) {
     }
   }
 
-  function drawBackground(viewWidth, viewHeight, elapsedSec) {
-    const baseGrad = context.createLinearGradient(0, 0, viewWidth, viewHeight);
-    baseGrad.addColorStop(0, "#050912");
-    baseGrad.addColorStop(0.55, "#070d1d");
-    baseGrad.addColorStop(1, "#050811");
-    context.fillStyle = baseGrad;
-    context.fillRect(0, 0, viewWidth, viewHeight);
-
-    const nebulaOne = context.createRadialGradient(
-      viewWidth * 0.25,
-      viewHeight * 0.28,
-      10,
-      viewWidth * 0.25,
-      viewHeight * 0.28,
-      viewWidth * 0.45
-    );
-    nebulaOne.addColorStop(0, "rgba(94, 240, 208, 0.08)");
-    nebulaOne.addColorStop(1, "rgba(6, 10, 20, 0)");
-    context.fillStyle = nebulaOne;
-    context.fillRect(0, 0, viewWidth, viewHeight);
-
-    const nebulaTwo = context.createRadialGradient(
-      viewWidth * 0.78,
-      viewHeight * 0.72,
-      10,
-      viewWidth * 0.78,
-      viewHeight * 0.72,
-      viewWidth * 0.42
-    );
-    nebulaTwo.addColorStop(0, "rgba(127, 166, 255, 0.09)");
-    nebulaTwo.addColorStop(1, "rgba(6, 10, 20, 0)");
-    context.fillStyle = nebulaTwo;
-    context.fillRect(0, 0, viewWidth, viewHeight);
-
-    for (const star of stars) {
-      const parallaxX = (camera.offsetX * star.speed * 0.15) % viewWidth;
-      const parallaxY = (camera.offsetY * star.speed * 0.15) % viewHeight;
-      const drawX = (star.x * viewWidth + parallaxX + viewWidth) % viewWidth;
-      const drawY = (star.y * viewHeight + parallaxY + viewHeight) % viewHeight;
-      const twinkle = 0.72 + Math.sin(elapsedSec * 1.8 + star.phase) * 0.28;
-      context.fillStyle = `rgba(219, 232, 255, ${(star.alpha * twinkle).toFixed(3)})`;
-      context.beginPath();
-      context.arc(drawX, drawY, star.radius, 0, Math.PI * 2);
-      context.fill();
-    }
-  }
-
-  function drawArenaGrid(arenaWidth, arenaHeight) {
-    context.save();
-    context.fillStyle = "rgba(10, 16, 32, 0.46)";
-    context.fillRect(0, 0, arenaWidth, arenaHeight);
-
-    context.strokeStyle = "rgba(140, 169, 255, 0.10)";
-    context.lineWidth = 1;
-    const step = 100;
-    for (let x = 0; x <= arenaWidth; x += step) {
-      context.beginPath();
-      context.moveTo(x, 0);
-      context.lineTo(x, arenaHeight);
-      context.stroke();
-    }
-    for (let y = 0; y <= arenaHeight; y += step) {
-      context.beginPath();
-      context.moveTo(0, y);
-      context.lineTo(arenaWidth, y);
-      context.stroke();
-    }
-
-    context.fillStyle = "rgba(156, 176, 217, 0.48)";
-    context.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
-    for (let x = 0; x <= arenaWidth; x += 200) {
-      context.fillText(String(x), x + 4, 14);
-    }
-    for (let y = 200; y <= arenaHeight; y += 200) {
-      context.fillText(String(y), 4, y - 4);
-    }
-
-    context.strokeStyle = "rgba(94, 240, 208, 0.38)";
-    context.lineWidth = 2;
-    context.strokeRect(0, 0, arenaWidth, arenaHeight);
-    context.restore();
-  }
-
-  function drawMeteorite(entry) {
-    const { renderX, renderY, data } = entry;
-    const radius = data.radius || 32;
-    context.save();
-    context.translate(renderX, renderY);
-
-    context.beginPath();
-    const vertices = 8;
-    for (let i = 0; i < vertices; i += 1) {
-      const angle = (Math.PI * 2 * i) / vertices;
-      const wobble = 0.8 + ((i * 19 + renderX) % 7) * 0.04;
-      const px = Math.cos(angle) * radius * wobble;
-      const py = Math.sin(angle) * radius * wobble;
-      if (i === 0) {
-        context.moveTo(px, py);
-      } else {
-        context.lineTo(px, py);
-      }
-    }
-    context.closePath();
-
-    const fill = context.createRadialGradient(-radius * 0.3, -radius * 0.3, 4, 0, 0, radius);
-    fill.addColorStop(0, "#2f406b");
-    fill.addColorStop(1, "#141d34");
-    context.fillStyle = fill;
-    context.fill();
-    context.strokeStyle = "rgba(140, 169, 255, 0.42)";
-    context.lineWidth = 1.6;
-    context.stroke();
-
-    context.fillStyle = "rgba(6, 10, 20, 0.45)";
-    context.beginPath();
-    context.arc(radius * 0.22, radius * 0.16, radius * 0.2, 0, Math.PI * 2);
-    context.fill();
-    context.beginPath();
-    context.arc(-radius * 0.26, -radius * 0.14, radius * 0.14, 0, Math.PI * 2);
-    context.fill();
-    context.restore();
-  }
-
-  function drawPickup(entry, elapsedSec) {
-    const { renderX, renderY, data } = entry;
-    const pulse = 1 + Math.sin(elapsedSec * 5) * 0.14;
-    const radius = (data.radius || 16) * pulse;
-    context.save();
-    context.translate(renderX, renderY);
-
-    const glow = context.createRadialGradient(0, 0, 2, 0, 0, radius * 1.9);
-    glow.addColorStop(0, "rgba(255, 202, 106, 0.52)");
-    glow.addColorStop(1, "rgba(255, 202, 106, 0)");
-    context.fillStyle = glow;
-    context.beginPath();
-    context.arc(0, 0, radius * 1.9, 0, Math.PI * 2);
-    context.fill();
-
-    context.rotate(elapsedSec * 1.4);
-    context.fillStyle = "#ffca6a";
-    context.strokeStyle = "#fff1cc";
-    context.lineWidth = 1.5;
-    context.beginPath();
-    context.moveTo(0, -radius * 0.85);
-    context.lineTo(radius * 0.85, 0);
-    context.lineTo(0, radius * 0.85);
-    context.lineTo(-radius * 0.85, 0);
-    context.closePath();
-    context.fill();
-    context.stroke();
-    context.restore();
-  }
-
-  function drawTorpedo(entry) {
-    const { renderX, renderY, data } = entry;
-    const isOwn = data.owner === currentPlayerId;
-    const color = isOwn ? "#5ef0d0" : "#ff6f8e";
-    const trail = torpedoTrails.get(data.itemId) || [];
-
-    if (trail.length > 1) {
-      context.save();
-      context.strokeStyle = color;
-      context.lineWidth = 2.5;
-      context.globalAlpha = 0.45;
-      context.beginPath();
-      trail.forEach((point, index) => {
-        if (index === 0) {
-          context.moveTo(point.x, point.y);
-        } else {
-          context.lineTo(point.x, point.y);
-        }
-      });
-      context.lineTo(renderX, renderY);
-      context.stroke();
-      context.restore();
-    }
-
-    context.save();
-    context.translate(renderX, renderY);
-    const glow = context.createRadialGradient(0, 0, 1, 0, 0, 14);
-    glow.addColorStop(0, color);
-    glow.addColorStop(1, "rgba(0,0,0,0)");
-    context.fillStyle = glow;
-    context.beginPath();
-    context.arc(0, 0, 14, 0, Math.PI * 2);
-    context.fill();
-
-    context.fillStyle = "#ffffff";
-    context.beginPath();
-    context.arc(0, 0, 4, 0, Math.PI * 2);
-    context.fill();
-    context.restore();
-  }
-
-  function drawShip(entry, elapsedSec) {
-    const { renderX, renderY, renderAngle, data } = entry;
-    const isAlive = (data.health || 0) > 0;
-    const isOwn = data.owner === currentPlayerId;
-    const primaryColor = isOwn ? "#5ef0d0" : "#ff6f8e";
-    const radius = data.radius || 22;
-
-    context.save();
-    context.translate(renderX, renderY);
-
-    if (!isAlive) {
-      context.strokeStyle = "rgba(156, 176, 217, 0.35)";
-      context.lineWidth = 1.5;
-      context.setLineDash([4, 4]);
-      context.beginPath();
-      context.arc(0, 0, radius * 0.9, 0, Math.PI * 2);
-      context.stroke();
-      context.restore();
-      return;
-    }
-
-    if (data.hitFlashTicks > 0) {
-      context.strokeStyle = "rgba(255, 111, 142, 0.85)";
-      context.lineWidth = 3;
-      context.beginPath();
-      context.arc(0, 0, radius + 10 + (5 - data.hitFlashTicks) * 3, 0, Math.PI * 2);
-      context.stroke();
-    }
-
-    if ((data.velocityX || 0) !== 0 || (data.velocityY || 0) !== 0) {
-      context.strokeStyle = primaryColor;
-      context.globalAlpha = 0.36;
-      context.lineWidth = 1.5;
-      context.setLineDash([4, 4]);
-      context.beginPath();
-      context.moveTo(0, 0);
-      context.lineTo(data.velocityX * 4, data.velocityY * 4);
-      context.stroke();
-      context.setLineDash([]);
-      context.globalAlpha = 1;
-    }
-
-    context.save();
-    context.rotate((renderAngle * Math.PI) / 180);
-
-    if ((data.thrust || 0) > 0) {
-      const flicker = 0.85 + Math.sin(elapsedSec * 36) * 0.18;
-      const flameLen = (14 + Math.min(20, data.thrust * 1.4)) * flicker;
-      const flameGrad = context.createLinearGradient(-16, 0, -16 - flameLen, 0);
-      flameGrad.addColorStop(0, "#fff2c2");
-      flameGrad.addColorStop(0.5, "#ffca6a");
-      flameGrad.addColorStop(1, "rgba(255, 111, 142, 0)");
-      context.fillStyle = flameGrad;
-      context.beginPath();
-      context.moveTo(-14, -6);
-      context.lineTo(-16 - flameLen, 0);
-      context.lineTo(-14, 6);
-      context.closePath();
-      context.fill();
-    }
-
-    context.fillStyle = "#121b33";
-    context.strokeStyle = primaryColor;
-    context.lineWidth = 2.2;
-    context.beginPath();
-    context.moveTo(24, 0);
-    context.lineTo(-6, -15);
-    context.lineTo(-17, -11);
-    context.lineTo(-11, 0);
-    context.lineTo(-17, 11);
-    context.lineTo(-6, 15);
-    context.closePath();
-    context.fill();
-    context.stroke();
-
-    context.fillStyle = isOwn ? "rgba(94, 240, 208, 0.28)" : "rgba(255, 111, 142, 0.28)";
-    context.beginPath();
-    context.moveTo(14, 0);
-    context.lineTo(-4, -7);
-    context.lineTo(-4, 7);
-    context.closePath();
-    context.fill();
-
-    context.fillStyle = primaryColor;
-    context.beginPath();
-    context.arc(4, 0, 3.6, 0, Math.PI * 2);
-    context.fill();
-
-    if (data.firingFlashTicks > 0) {
-      context.fillStyle = "#ffffff";
-      context.beginPath();
-      context.arc(27, 0, 6, 0, Math.PI * 2);
-      context.fill();
-    }
-
-    context.restore();
-
-    const maxHealth = Math.max(1, data.maxHealth || 100);
-    const ratio = Math.max(0, Math.min(1, (data.health || 0) / maxHealth));
-    const barWidth = 48;
-    context.fillStyle = "rgba(6, 10, 20, 0.85)";
-    context.fillRect(-barWidth / 2, -radius - 16, barWidth, 5);
-    context.fillStyle = primaryColor;
-    context.fillRect(-barWidth / 2, -radius - 16, barWidth * ratio, 5);
-
-    context.fillStyle = "rgba(237, 242, 255, 0.86)";
-    context.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
-    context.textAlign = "center";
-    const label = data.isBot ? `${data.owner} [BOT]` : data.owner || data.itemId;
-    context.fillText(label, 0, radius + 16);
-    context.restore();
-  }
-
   function renderFrame(now) {
     const { width, height, dpr } = resizeCanvas();
     const elapsedSec = now / 1000;
     const interpFactor = Math.min(1, (now - snapshotTime) / 95);
-    lastFrameTime = now;
 
-    for (const entry of interpolatedItems.values()) {
+    interpolatedItems.forEach(entry => {
       entry.renderX = lerp(entry.fromX, entry.targetX, interpFactor);
       entry.renderY = lerp(entry.fromY, entry.targetY, interpFactor);
       entry.renderAngle = lerpAngleDegrees(entry.fromAngle, entry.targetAngle, interpFactor);
-    }
+    });
 
     context.save();
     context.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -473,27 +172,7 @@ export function createArenaRenderer(canvas, onHudUpdate) {
 
       drawArenaGrid(arenaWidth, arenaHeight);
 
-      for (const entry of interpolatedItems.values()) {
-        if (entry.data.type === "Meteorite") {
-          drawMeteorite(entry);
-        }
-      }
-      for (const entry of interpolatedItems.values()) {
-        if (entry.data.type === "Pickup") {
-          drawPickup(entry, elapsedSec);
-        }
-      }
-      for (const entry of interpolatedItems.values()) {
-        if (entry.data.type === "Torpedo") {
-          drawTorpedo(entry);
-        }
-      }
-      for (const entry of interpolatedItems.values()) {
-        if (entry.data.type === "Ship") {
-          drawShip(entry, elapsedSec);
-        }
-      }
-
+      painters.forEach((draw, type) => layers.get(type)?.forEach(entry => draw(entry, elapsedSec)));
       context.restore();
     } else {
       context.fillStyle = "rgba(156, 176, 217, 0.72)";
