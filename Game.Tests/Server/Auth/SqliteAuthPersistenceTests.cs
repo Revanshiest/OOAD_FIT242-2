@@ -156,8 +156,8 @@ public sealed class SqliteAuthPersistenceTests : IDisposable
         AuthConfiguration defaultConfiguration = AuthConfiguration.CreateDefault();
         Assert.Equal("data/auth-state.db", defaultConfiguration.StoragePath);
 
-        AuthConfiguration overridden = AuthConfiguration.FromEnvironment(name =>
-            name == AuthConfiguration.StoragePathEnvironmentVariable ? "custom/auth.db" : null);
+        AuthConfiguration overridden = AuthEnvironment.Read(name =>
+            name == AuthEnvironment.StoragePathEnvironmentVariable ? "custom/auth.db" : null);
         Assert.Equal("custom/auth.db", overridden.StoragePath);
     }
 
