@@ -62,6 +62,15 @@ public sealed class RuleBook
             : Option<GameRuleDefinition>.None;
     }
 
+    public PregameResult<ImmutableArray<GameRuleDefinition>> Normalize(IEnumerable<GameRuleDefinition> rules)
+    {
+        var selected = rules.Select(Validate).ToImmutableArray();
+        var values = selected.Where(result => result.IsSome).Select(result => result.GetValueOrDefault(null!)).ToImmutableArray();
+        return values.DistinctBy(rule => rule.RuleId).Count() == selected.Length
+            ? PregameResult<ImmutableArray<GameRuleDefinition>>.Success(values)
+            : PregameResult<ImmutableArray<GameRuleDefinition>>.Fail(PregameErrorCode.InvalidRule, "Invalid or duplicate setting.");
+    }
+
     public ImmutableArray<GameRuleDefinition> Apply(ImmutableArray<GameRuleDefinition> rules,
         IEnumerable<GameRuleDefinition> changes)
     {

@@ -90,6 +90,7 @@ public sealed class PregameHttpRouteHandler : IAuthHttpRequestHandler
             [PregameHttpRoutes.LobbyJoinPath] = HandleLobbyJoin,
             [PregameHttpRoutes.LobbyClosePath] = HandleLobbyClose,
             [PregameHttpRoutes.RulesPresetsPath] = HandleRulesPresets,
+            [PregameHttpRoutes.RulesReplacePath] = HandleRulesReplace,
             [PregameHttpRoutes.RulesSelectPath] = HandleRulesSelect,
             [PregameHttpRoutes.RulesApprovePath] = HandleRulesApprove,
             [PregameHttpRoutes.RulesUnapprovePath] = HandleRulesUnapprove,
@@ -236,6 +237,7 @@ public sealed class PregameHttpRouteHandler : IAuthHttpRequestHandler
                 HttpStatusCode.OK,
                 new
                 {
+                    version = _ruleCatalog.Book.Version,
                     presets = _ruleCatalog.GetPresets().Select(preset => new
                     {
                         ruleSetId = preset.RuleSetId.Value,
@@ -253,6 +255,22 @@ public sealed class PregameHttpRouteHandler : IAuthHttpRequestHandler
                         value = rule.Value
                     })
                 }));
+
+    private AuthHttpResponse HandleRulesReplace(AuthenticatedPlayerContext player, AuthHttpRequest request) =>
+        RequireMethod(request, "POST", () => ParseJsonObject(request.RequestBody).Match(root =>
+        {
+            if (!root.TryGetProperty("rules", out var rules) || rules.ValueKind != JsonValueKind.Object)
+            {
+                return CreateFailureResponse(new(PregameErrorCode.InvalidRule, "Expected a rules object."));
+            }
+
+            var code = ReadStringProperty(root, InviteCodeFieldName);
+            var selection = RuleJson.ReadChanges(rules);
+            var result = string.IsNullOrWhiteSpace(code)
+                ? _ruleCatalog.ReplaceSelection(player, ResolveRuleSetId(root), selection)
+                : _lobbyService.ReplaceSelection(player, code, selection);
+            return result.Match(model => CreateJsonResponse(HttpStatusCode.OK, MapReadModel(model)), CreateFailureResponse);
+        }, CreateFailureResponse));
 
     private AuthHttpResponse HandleRulesSelect(AuthenticatedPlayerContext playerContext, AuthHttpRequest request) =>
         RequireMethod(request, "POST", () =>
@@ -315,9 +333,9 @@ public sealed class PregameHttpRouteHandler : IAuthHttpRequestHandler
                     CreateFailureResponse);
             }
 
-            string rawRuleSetId = ReadQueryParameter(request.QueryString, RuleSetIdFieldName) ?? DefaultRuleCatalog.ClassicDuelId;
+            string rawRuleSetId = ReadQueryParameter(request.QueryString, RuleSetIdFieldName) ?? _ruleCatalog.GetPresets()[0].RuleSetId.Value;
             GameRuleSetId ruleSetId = GameRuleSetId.TryCreate(rawRuleSetId)
-                .Match(parsed => parsed, _ => new GameRuleSetId(DefaultRuleCatalog.ClassicDuelId));
+                .Match(parsed => parsed, _ => new GameRuleSetId(_ruleCatalog.GetPresets()[0].RuleSetId.Value));
 
             return _ruleCatalog.GetReadModel(playerContext, ruleSetId).Match(
                 readModel => CreateJsonResponse(HttpStatusCode.OK, MapReadModel(readModel)),
@@ -533,7 +551,8 @@ public sealed class PregameHttpRouteHandler : IAuthHttpRequestHandler
     {
         try
         {
-            using JsonDocument document = JsonDocument.Parse(string.IsNullOrWhiteSpace(requestBody) ? "{}" : requestBody);
+            using JsonDocument document = JsonDocument.Parse(string.IsNullOrWhiteSpace(requestBody) ? "{}" : requestBody,
+                new JsonDocumentOptions { AllowDuplicateProperties = false });
             return document.RootElement.ValueKind == JsonValueKind.Object
                 ? PregameResult<JsonElement>.Success(document.RootElement.Clone())
                 : PregameResult<JsonElement>.Fail(PregameErrorCode.InvalidRule, "Request body must be a JSON object.");
@@ -544,11 +563,11 @@ public sealed class PregameHttpRouteHandler : IAuthHttpRequestHandler
         }
     }
 
-    private static GameRuleSetId ResolveRuleSetId(JsonElement rootElement)
+    private GameRuleSetId ResolveRuleSetId(JsonElement rootElement)
     {
         string rawRuleSetId = ReadStringProperty(rootElement, RuleSetIdFieldName);
         return string.IsNullOrWhiteSpace(rawRuleSetId)
-            ? new GameRuleSetId(DefaultRuleCatalog.ClassicDuelId)
+            ? new GameRuleSetId(_ruleCatalog.GetPresets()[0].RuleSetId.Value)
             : new GameRuleSetId(rawRuleSetId.Trim());
     }
 

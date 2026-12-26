@@ -12,6 +12,7 @@ public static class PregameHttpRoutes
     public const string LobbyClosePath = "/lobbies/close";
 
     public const string RulesPresetsPath = "/rules/presets";
+    public const string RulesReplacePath = "/rules/replace";
     public const string RulesSelectPath = "/rules/select";
     public const string RulesApprovePath = "/rules/approve";
     public const string RulesUnapprovePath = "/rules/unapprove";

@@ -178,21 +178,30 @@ public sealed class PrivateLobbyService
             {
                 ImmutableArray<GameRuleDefinition> updatedRules =
                     DefaultRuleCatalog.MergeRuleDefinition(existingLobby.EffectiveApprovedRules, rule);
-                PrivateLobby updatedLobby = existingLobby with { ApprovedRules = updatedRules };
-                if (!_lobbiesByCode.TryUpdate(existingLobby.InviteCode, updatedLobby, existingLobby))
-                {
-                    return PregameResult<RuleSelectionReadModel>.Fail(PregameErrorCode.InvalidRule, "Lobby changed concurrently.");
-                }
-
-                DateTimeOffset now = _timeProvider.GetUtcNow();
+                var saved = SaveChanges(existingLobby, updatedRules);
+                if (saved.IsFailure) return saved;
+                var now = _timeProvider.GetUtcNow();
                 _eventBus.Publish(new RuleProcessingStartedEvent(actorPlayer.PlayerId, existingLobby.RuleSetId, rule, now));
                 _eventBus.Publish(new SelectedRuleIncludedInGameRulesEvent(existingLobby.RuleSetId, rule, now));
 
-                return PregameResult<RuleSelectionReadModel>.Success(
-                    _ruleCatalog.CreateReadModelForLobby(actorPlayer, existingLobby.RuleSetId, updatedRules, now));
+                return saved;
             },
             failure => PregameResult<RuleSelectionReadModel>.Fail(failure.ErrorCode, failure.Message));
     }
+
+    public PregameResult<RuleSelectionReadModel> ReplaceSelection(AuthenticatedPlayerContext player,
+        string code, IEnumerable<GameRuleDefinition> selection) =>
+        GetEditableHostLobby(player, code).Match(
+            lobby => _ruleCatalog.Book.Normalize(selection).Match(
+                changes => SaveChanges(lobby, changes),
+                failure => PregameResult<RuleSelectionReadModel>.Fail(failure.ErrorCode, failure.Message)),
+            failure => PregameResult<RuleSelectionReadModel>.Fail(failure.ErrorCode, failure.Message));
+
+    private PregameResult<RuleSelectionReadModel> SaveChanges(PrivateLobby lobby, ImmutableArray<GameRuleDefinition> changes) =>
+        _lobbiesByCode.TryUpdate(lobby.InviteCode, lobby with { ApprovedRules = changes }, lobby)
+            ? PregameResult<RuleSelectionReadModel>.Success(
+                _ruleCatalog.CreateReadModelForLobby(lobby.HostPlayer, lobby.RuleSetId, changes, _timeProvider.GetUtcNow()))
+            : PregameResult<RuleSelectionReadModel>.Fail(PregameErrorCode.InvalidRule, "Lobby changed concurrently.");
 
     public PregameResult<RuleSelectionReadModel> RemoveLobbyRule(
         AuthenticatedPlayerContext actorPlayer,
@@ -213,15 +222,7 @@ public sealed class PrivateLobbyService
             {
                 ImmutableArray<GameRuleDefinition> updatedRules =
                     DefaultRuleCatalog.RemoveRuleById(existingLobby.EffectiveApprovedRules, ruleId);
-                PrivateLobby updatedLobby = existingLobby with { ApprovedRules = updatedRules };
-                if (!_lobbiesByCode.TryUpdate(existingLobby.InviteCode, updatedLobby, existingLobby))
-                {
-                    return PregameResult<RuleSelectionReadModel>.Fail(PregameErrorCode.InvalidRule, "Lobby changed concurrently.");
-                }
-
-                DateTimeOffset now = _timeProvider.GetUtcNow();
-                return PregameResult<RuleSelectionReadModel>.Success(
-                    _ruleCatalog.CreateReadModelForLobby(actorPlayer, existingLobby.RuleSetId, updatedRules, now));
+                return SaveChanges(existingLobby, updatedRules);
             },
             failure => PregameResult<RuleSelectionReadModel>.Fail(failure.ErrorCode, failure.Message));
     }

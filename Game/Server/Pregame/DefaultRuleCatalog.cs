@@ -146,6 +146,16 @@ public sealed class DefaultRuleCatalog : IRuleApprovalPort, IPregameRuleSelectio
                 $"Rule set '{command.RuleSetId}' was not found."));
     }
 
+    public PregameResult<RuleSelectionReadModel> ReplaceSelection(AuthenticatedPlayerContext player,
+        GameRuleSetId id, IEnumerable<GameRuleDefinition> selection) =>
+        TryGetPreset(id).Match(
+            preset => Book.Normalize(selection).Map(changes =>
+            {
+                _changes[new(player.PlayerId, id)] = changes;
+                return CreateReadModel(player, id, preset, changes);
+            }),
+            () => PregameResult<RuleSelectionReadModel>.Fail(PregameErrorCode.RuleSetNotFound, "Unknown preset."));
+
     public PregameResult<RuleSelectionReadModel> RemoveApprovedRuleForPlayer(
         AuthenticatedPlayerContext player,
         GameRuleSetId ruleSetId,
