@@ -27,7 +27,7 @@ public sealed class AuthWiringTests
         AuthApplicationService service = Ioc.Resolve<AuthApplicationService>(RegisterIoCDependencyAuth.ServiceKey);
         IAuthenticator sessionAuthenticator = Ioc.Resolve<IAuthenticator>(RegisterIoCDependencyAuth.SessionAuthenticatorKey);
         IPregameEntryGateway pregameGateway = Ioc.Resolve<IPregameEntryGateway>(RegisterIoCDependencyAuth.PregameEntryGatewayKey);
-        IAuthHttpRequestHandler httpHandler = Ioc.Resolve<IAuthHttpRequestHandler>(RegisterIoCDependencyAuth.HttpHandlerKey);
+        IHttpRequestHandler httpHandler = Ioc.Resolve<IHttpRequestHandler>(RegisterIoCDependencyAuth.HttpHandlerKey);
         IAuthenticator compositeAuthenticator = Ioc.Resolve<IAuthenticator>(
             RegisterIoCDependencyAuth.CompositeAuthenticatorKey,
             new IAuthenticator[] { new WhitelistTokenAuthenticator(["token-a"]) });

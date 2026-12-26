@@ -205,7 +205,7 @@ public class AuthEndpointAndPregameIntegrationTests
         AuthHttpResponse unknownRoute = await handler.HandleAsync(
             new AuthHttpRequest("GET", "/auth/unknown", null, string.Empty),
             CancellationToken.None);
-        NullAuthHttpRequestHandler nullHandler = new();
+        NullHttpRequestHandler nullHandler = new();
         AuthHttpResponse nullHandlerResponse = await nullHandler.HandleAsync(
             new AuthHttpRequest("GET", "/auth/register", null, string.Empty),
             CancellationToken.None);

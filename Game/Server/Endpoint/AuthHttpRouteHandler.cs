@@ -6,7 +6,7 @@ using GameServer.Auth.Domain;
 
 namespace GameServer.Endpoint;
 
-public sealed class AuthHttpRouteHandler : IAuthHttpRequestHandler
+public sealed class AuthHttpRouteHandler : IHttpRequestHandler
 {
     private const string BearerPrefix = "Bearer ";
     private const string PlayerIdFieldName = "playerId";
