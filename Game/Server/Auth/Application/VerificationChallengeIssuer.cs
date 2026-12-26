@@ -83,7 +83,10 @@ public sealed class VerificationChallengeIssuer(
         var delivery = await _delivery.DeliverAsync(pending.Message, cancellationToken).ConfigureAwait(false);
         if (delivery.IsFailure)
         {
-            _challengeRepository.RemoveReservation(challenge.ChallengeId);
+            if (delivery.Failure.ErrorCode != AuthErrorCode.DeliveryUnconfirmed)
+            {
+                _challengeRepository.RemoveReservation(challenge.ChallengeId);
+            }
             return AuthResult<VerificationChallengeIssuedResult>.Fail(delivery.Failure);
         }
 

@@ -21,6 +21,18 @@ public sealed class CommandFailureDispatcherTests
         Assert.Equal(["argument", "contract", "fallback"], commands);
     }
 
+    [Fact]
+    public void FailingHandlerDoesNotInterruptTheNextDispatch()
+    {
+        var dispatcher = new CommandFailureDispatcher();
+        var handled = false;
+        dispatcher.Register<ICommand, Exception>((_, _) => handled = true);
+        dispatcher.Register<FailedCommand, Exception>((_, _) => throw new ApplicationException());
+        dispatcher.Handle(new FailedCommand(), new Exception());
+        dispatcher.Handle(new TestCommand(), new Exception());
+        Assert.True(handled);
+    }
+
     private interface ITestCommand : ICommand;
 
     private sealed class FailedCommand : ITestCommand

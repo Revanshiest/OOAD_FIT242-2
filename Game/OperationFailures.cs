@@ -11,16 +11,17 @@ internal static class OperationFailures
     public static void Notify<TObserver>(TObserver? observers, Action<TObserver> notify)
         where TObserver : Delegate
     {
-        foreach (var observer in Delegate.EnumerateInvocationList(observers))
+        if (observers is null) return;
+        Array.ForEach(observers.GetInvocationList(), observer =>
         {
             try
             {
-                notify(observer);
+                notify((TObserver)observer);
             }
             catch (Exception exception)
             {
                 Record("observer.notify", exception);
             }
-        }
+        });
     }
 }

@@ -39,6 +39,7 @@ public sealed class AuthHttpRouteHandler : IAuthHttpRequestHandler
             [AuthErrorCode.ChallengeAlreadyUsed] = HttpStatusCode.Conflict,
             [AuthErrorCode.ChallengeAttemptsExhausted] = HttpStatusCode.TooManyRequests,
             [AuthErrorCode.ResendCooldownActive] = HttpStatusCode.TooManyRequests,
+            [AuthErrorCode.DeliveryUnconfirmed] = HttpStatusCode.BadGateway,
             [AuthErrorCode.MailDeliveryFailed] = HttpStatusCode.BadGateway,
             [AuthErrorCode.MailDeliveryTimedOut] = HttpStatusCode.GatewayTimeout,
             [AuthErrorCode.InvalidSessionToken] = HttpStatusCode.Unauthorized,
